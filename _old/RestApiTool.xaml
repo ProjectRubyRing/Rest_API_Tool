@@ -1,0 +1,384 @@
+<Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="REST API Client" Width="1180" Height="740" MinWidth="950" MinHeight="560"
+        WindowStartupLocation="CenterScreen" Background="#F3F3F3" Foreground="#202020"
+        FontFamily="Meiryo UI" FontSize="13" UseLayoutRounding="True" TextOptions.TextFormattingMode="Display">
+  <Window.Resources>
+    <SolidColorBrush x:Key="{x:Static SystemColors.HighlightBrushKey}" Color="#484848"/>
+    <SolidColorBrush x:Key="{x:Static SystemColors.HotTrackBrushKey}" Color="#303030"/>
+    <Style TargetType="Button">
+      <Setter Property="Background" Value="White"/>
+      <Setter Property="BorderBrush" Value="#CDCDCD"/>
+      <Setter Property="Foreground" Value="#242424"/>
+      <Setter Property="Padding" Value="16,8"/>
+      <Setter Property="Cursor" Value="Hand"/>
+      <Setter Property="FontWeight" Value="SemiBold"/>
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="Button">
+            <Border x:Name="Frame" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}"
+                    BorderThickness="1" CornerRadius="5" Padding="{TemplateBinding Padding}">
+              <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" RecognizesAccessKey="True"/>
+            </Border>
+            <ControlTemplate.Triggers>
+              <Trigger Property="IsMouseOver" Value="True">
+                <Setter TargetName="Frame" Property="BorderBrush" Value="#808080"/>
+                <Setter TargetName="Frame" Property="Opacity" Value="0.78"/>
+              </Trigger>
+              <Trigger Property="IsPressed" Value="True"><Setter TargetName="Frame" Property="Opacity" Value="0.58"/></Trigger>
+              <Trigger Property="IsEnabled" Value="False"><Setter Property="Opacity" Value="0.42"/></Trigger>
+            </ControlTemplate.Triggers>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+    </Style>
+    <Style x:Key="Primary" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
+      <Setter Property="Background" Value="#202020"/>
+      <Setter Property="BorderBrush" Value="#202020"/>
+      <Setter Property="Foreground" Value="White"/>
+    </Style>
+    <Style x:Key="TopButton" TargetType="Button" BasedOn="{StaticResource Primary}">
+      <Setter Property="BorderBrush" Value="#626262"/>
+      <Setter Property="Padding" Value="13,7"/>
+      <Setter Property="Margin" Value="8,0,0,0"/>
+    </Style>
+    <Style TargetType="TextBox">
+      <Setter Property="VerticalContentAlignment" Value="Center"/>
+      <Setter Property="SelectionBrush" Value="#666666"/>
+      <Setter Property="Padding" Value="10,6"/>
+      <Setter Property="BorderBrush" Value="#CDCDCD"/>
+      <Setter Property="Background" Value="White"/>
+      <Setter Property="BorderThickness" Value="1"/>
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="TextBox">
+            <Border x:Name="Outline" CornerRadius="5" Background="{TemplateBinding Background}"
+                    BorderThickness="{TemplateBinding BorderThickness}" BorderBrush="{TemplateBinding BorderBrush}">
+              <Grid>
+                <TextBlock x:Name="Hint" Text="{TemplateBinding Tag}" Foreground="#858585" IsHitTestVisible="False"
+                           VerticalAlignment="{TemplateBinding VerticalContentAlignment}" Margin="{TemplateBinding Padding}"
+                           TextWrapping="Wrap" Visibility="Collapsed"/>
+                <ScrollViewer x:Name="PART_ContentHost" Focusable="False"/>
+              </Grid>
+            </Border>
+            <ControlTemplate.Triggers>
+              <Trigger Property="Text" Value=""><Setter TargetName="Hint" Property="Visibility" Value="Visible"/></Trigger>
+              <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="Outline" Property="BorderBrush" Value="#333333"/></Trigger>
+            </ControlTemplate.Triggers>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+    </Style>
+    <Style x:Key="Editor" TargetType="TextBox" BasedOn="{StaticResource {x:Type TextBox}}">
+      <Setter Property="AcceptsReturn" Value="True"/>
+      <Setter Property="VerticalContentAlignment" Value="Top"/>
+      <Setter Property="TextWrapping" Value="Wrap"/>
+      <Setter Property="VerticalScrollBarVisibility" Value="Auto"/>
+      <Setter Property="Padding" Value="12"/>
+      <Setter Property="FontFamily" Value="Consolas, Meiryo UI"/>
+      <Setter Property="FontSize" Value="14"/>
+      <Setter Property="MaxLength" Value="1048576"/>
+    </Style>
+    <Style x:Key="Viewer" TargetType="TextBox" BasedOn="{StaticResource Editor}">
+      <Setter Property="IsReadOnly" Value="True"/>
+      <Setter Property="IsUndoEnabled" Value="False"/>
+      <Setter Property="MaxLength" Value="0"/>
+      <Setter Property="Background" Value="#F8F8F8"/>
+      <Setter Property="BorderThickness" Value="0"/>
+    </Style>
+    <Style TargetType="ComboBoxItem">
+      <Setter Property="Padding" Value="10,7"/>
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="ComboBoxItem">
+            <Border x:Name="Item" Background="White" Padding="{TemplateBinding Padding}">
+              <ContentPresenter/>
+            </Border>
+            <ControlTemplate.Triggers>
+              <Trigger Property="IsHighlighted" Value="True"><Setter TargetName="Item" Property="Background" Value="#E8E8E8"/></Trigger>
+            </ControlTemplate.Triggers>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+    </Style>
+    <Style TargetType="ComboBox">
+      <Setter Property="Background" Value="White"/>
+      <Setter Property="Foreground" Value="#202020"/>
+      <Setter Property="BorderBrush" Value="#CDCDCD"/>
+      <Setter Property="ScrollViewer.HorizontalScrollBarVisibility" Value="Disabled"/>
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="ComboBox">
+            <Grid>
+              <ToggleButton x:Name="Toggle" Focusable="False" ClickMode="Press" Cursor="Hand"
+                            IsChecked="{Binding IsDropDownOpen, Mode=TwoWay, RelativeSource={RelativeSource TemplatedParent}}">
+                <ToggleButton.Template>
+                  <ControlTemplate TargetType="ToggleButton">
+                    <Border CornerRadius="5" BorderThickness="1" Background="{Binding Background, RelativeSource={RelativeSource AncestorType=ComboBox}}"
+                            BorderBrush="{Binding BorderBrush, RelativeSource={RelativeSource AncestorType=ComboBox}}">
+                      <Path Data="M0,0 L4,4 L8,0" Stroke="#6A6A6A" StrokeThickness="1.5" Margin="0,0,12,0"
+                            VerticalAlignment="Center" HorizontalAlignment="Right"/>
+                    </Border>
+                  </ControlTemplate>
+                </ToggleButton.Template>
+              </ToggleButton>
+              <TextBlock x:Name="Selection" Text="{TemplateBinding Text}" TextTrimming="CharacterEllipsis"
+                         Margin="12,0,32,0" VerticalAlignment="Center" IsHitTestVisible="False"/>
+              <TextBox x:Name="PART_EditableTextBox" Visibility="Collapsed" Margin="2,2,32,2" Padding="8,3" BorderThickness="0"/>
+              <Popup x:Name="PART_Popup" Placement="Bottom" AllowsTransparency="True" IsOpen="{TemplateBinding IsDropDownOpen}" Focusable="False">
+                <Border Background="White" BorderBrush="#BDBDBD" BorderThickness="1" CornerRadius="4" Padding="2"
+                        MinWidth="{Binding ActualWidth, RelativeSource={RelativeSource TemplatedParent}}" MaxWidth="750">
+                  <ScrollViewer MaxHeight="310" VerticalScrollBarVisibility="Auto"><ItemsPresenter/></ScrollViewer>
+                </Border>
+              </Popup>
+            </Grid>
+            <ControlTemplate.Triggers>
+              <Trigger Property="IsEditable" Value="True">
+                <Setter TargetName="PART_EditableTextBox" Property="Visibility" Value="Visible"/>
+                <Setter TargetName="Selection" Property="Visibility" Value="Collapsed"/>
+              </Trigger>
+              <Trigger Property="IsKeyboardFocusWithin" Value="True"><Setter Property="BorderBrush" Value="#333333"/></Trigger>
+              <Trigger Property="IsEnabled" Value="False"><Setter Property="Opacity" Value="0.6"/></Trigger>
+            </ControlTemplate.Triggers>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+    </Style>
+    <Style TargetType="CheckBox">
+      <Setter Property="Cursor" Value="Hand"/>
+      <Setter Property="VerticalAlignment" Value="Center"/>
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="CheckBox">
+            <StackPanel Orientation="Horizontal" Background="Transparent">
+              <Border Name="Box" Width="15" Height="15" Background="White" BorderBrush="#9B9B9B" BorderThickness="1" CornerRadius="3">
+                <Path Data="M0,4 L3,7 L9,0" Stroke="White" StrokeThickness="1.6" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+              </Border>
+              <ContentPresenter Margin="7,0,0,0" VerticalAlignment="Center"/>
+            </StackPanel>
+            <ControlTemplate.Triggers>
+              <Trigger Property="IsChecked" Value="True">
+                <Setter TargetName="Box" Property="Background" Value="#272727"/>
+                <Setter TargetName="Box" Property="BorderBrush" Value="#272727"/>
+              </Trigger>
+            </ControlTemplate.Triggers>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+    </Style>
+    <Style TargetType="TabControl">
+      <Setter Property="Background" Value="White"/>
+      <Setter Property="BorderThickness" Value="0"/>
+      <Setter Property="Padding" Value="0,15,0,0"/>
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="TabControl">
+            <DockPanel>
+              <Grid DockPanel.Dock="Top">
+                <Border VerticalAlignment="Bottom" Height="1" Background="#E6E6E6"/>
+                <TabPanel IsItemsHost="True" KeyboardNavigation.TabIndex="1"/>
+              </Grid>
+              <ContentPresenter x:Name="PART_SelectedContentHost" ContentSource="SelectedContent" Margin="{TemplateBinding Padding}"/>
+            </DockPanel>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+    </Style>
+    <Style TargetType="TabItem">
+      <Setter Property="Foreground" Value="#686868"/>
+      <Setter Property="Cursor" Value="Hand"/>
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="TabItem">
+            <Border Name="Tab" Background="Transparent" BorderThickness="0,0,0,2" Padding="12,11,12,10">
+              <ContentPresenter Name="Label" ContentSource="Header" HorizontalAlignment="Center"/>
+            </Border>
+            <ControlTemplate.Triggers>
+              <Trigger Property="IsSelected" Value="True">
+                <Setter Property="Foreground" Value="#111111"/>
+                <Setter TargetName="Label" Property="TextElement.FontWeight" Value="Bold"/>
+                <Setter TargetName="Tab" Property="BorderBrush" Value="#202020"/>
+              </Trigger>
+              <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Tab" Property="Background" Value="#F4F4F4"/></Trigger>
+            </ControlTemplate.Triggers>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+    </Style>
+    <Style x:Key="Card" TargetType="Border">
+      <Setter Property="Background" Value="White"/>
+      <Setter Property="BorderBrush" Value="#E0E0E0"/>
+      <Setter Property="BorderThickness" Value="1"/>
+      <Setter Property="CornerRadius" Value="8"/>
+      <Setter Property="Padding" Value="18,15,18,18"/>
+    </Style>
+    <Style x:Key="Heading" TargetType="TextBlock">
+      <Setter Property="FontSize" Value="17"/>
+      <Setter Property="FontWeight" Value="Bold"/>
+      <Setter Property="VerticalAlignment" Value="Center"/>
+    </Style>
+    <Style x:Key="Help" TargetType="TextBlock">
+      <Setter Property="Foreground" Value="#656565"/>
+      <Setter Property="TextWrapping" Value="Wrap"/>
+      <Setter Property="Margin" Value="0,0,0,12"/>
+    </Style>
+  </Window.Resources>
+
+  <Grid>
+    <Grid.RowDefinitions>
+      <RowDefinition Height="62"/>
+      <RowDefinition Height="Auto"/>
+      <RowDefinition Height="*"/>
+      <RowDefinition Height="62"/>
+    </Grid.RowDefinitions>
+    <Border Background="#1F1F1F" Padding="23,0">
+      <DockPanel LastChildFill="False">
+        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+          <Border Width="31" Height="31" CornerRadius="7" Background="White" Margin="0,0,12,0">
+            <Path Data="M1,1 L7,7 L1,13 M9,13 L17,13" Stroke="#222222" StrokeThickness="2.4"
+                  HorizontalAlignment="Center" VerticalAlignment="Center"/>
+          </Border>
+          <TextBlock Text="REST API Client" FontFamily="Segoe UI" FontSize="21" FontWeight="SemiBold" Foreground="White" VerticalAlignment="Center"/>
+        </StackPanel>
+        <StackPanel Name="HistoryBar" DockPanel.Dock="Right" Height="34" Orientation="Horizontal" VerticalAlignment="Center">
+          <TextBlock Text="実行履歴" Foreground="#E4E4E4" VerticalAlignment="Center" Margin="0,0,12,0"/>
+          <ComboBox Name="History" Width="295" AutomationProperties.Name="実行履歴"/>
+          <Button Name="Restore" Style="{StaticResource TopButton}" Content="読み込む" ToolTip="選択した入力内容を復元します。自動送信はしません。"/>
+          <Button Name="ClearHistory" Style="{StaticResource TopButton}" Content="履歴を消去"/>
+        </StackPanel>
+      </DockPanel>
+    </Border>
+
+    <Border Grid.Row="1" Style="{StaticResource Card}" Padding="16,15,16,12" Margin="20,16,20,14">
+      <Grid>
+        <Grid.ColumnDefinitions>
+          <ColumnDefinition Width="*"/>
+          <ColumnDefinition Width="Auto"/>
+        </Grid.ColumnDefinitions>
+        <Grid.RowDefinitions><RowDefinition Height="42"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+        <Grid Name="Endpoint">
+          <Grid.ColumnDefinitions><ColumnDefinition Width="116"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+          <ComboBox Name="Method" FontWeight="Bold" AutomationProperties.Name="HTTP メソッド"/>
+          <TextBox Name="Url" Grid.Column="1" Margin="9,0,0,0" FontSize="15" FontFamily="Consolas, Meiryo UI"
+                   Tag="https://api.example.com/v1/items" AutomationProperties.Name="URL" MaxLength="32760"/>
+        </Grid>
+        <StackPanel Grid.Column="1" Orientation="Horizontal">
+          <Button Name="DnsButton" Content="DNS 確認" Margin="9,0,9,0" ToolTip="HTTP を送信せずにホスト名を確認します。"/>
+          <Button Name="Send" Style="{StaticResource Primary}" Width="112">
+            <StackPanel Orientation="Horizontal">
+              <TextBlock Text="送信" FontSize="14"/>
+              <Path Data="M0,5 H14 M9,0 L14,5 L9,10" Stroke="White" StrokeThickness="1.5" VerticalAlignment="Center" Margin="12,0,0,0"/>
+            </StackPanel>
+          </Button>
+          <Button Name="Cancel" Content="中止" Visibility="Collapsed" Width="112" Style="{StaticResource Primary}"/>
+        </StackPanel>
+        <DockPanel Grid.Row="1" Grid.ColumnSpan="2" Name="Options" Margin="0,11,0,0" LastChildFill="False">
+          <CheckBox Name="CheckDns" Content="送信前に DNS 確認" IsChecked="True" ToolTip="名前解決に失敗した場合は送信を中止します。"/>
+          <CheckBox Name="Remember" Content="履歴に保存" IsChecked="True" Margin="25,0,0,0" ToolTip="クエリやボディを含む直近 30 件を、このユーザー用に暗号化して保存します。"/>
+          <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+            <TextBlock Text="タイムアウト" VerticalAlignment="Center" Foreground="#555555"/>
+            <TextBox Name="Timeout" Text="30" Width="49" Padding="5,3" Margin="8,0,7,0" TextAlignment="Center" MaxLength="3" AutomationProperties.Name="タイムアウト秒数"/>
+            <TextBlock Text="秒" VerticalAlignment="Center"/>
+          </StackPanel>
+        </DockPanel>
+      </Grid>
+    </Border>
+
+    <Grid Grid.Row="2" Margin="20,0,20,15">
+      <Grid.ColumnDefinitions><ColumnDefinition Width="47*" MinWidth="380"/><ColumnDefinition Width="14"/><ColumnDefinition Width="53*" MinWidth="410"/></Grid.ColumnDefinitions>
+      <Border Style="{StaticResource Card}" Name="Inputs">
+        <DockPanel>
+          <DockPanel DockPanel.Dock="Top" Height="32" LastChildFill="False">
+            <TextBlock Text="リクエスト" Style="{StaticResource Heading}"/>
+            <Button Name="Reset" Content="入力をクリア" DockPanel.Dock="Right" Padding="9,3" FontSize="12" FontWeight="Normal"/>
+          </DockPanel>
+          <TabControl Name="RequestTabs">
+            <TabItem Header="クエリ">
+              <DockPanel>
+                <TextBlock DockPanel.Dock="Top" Style="{StaticResource Help}" Text="1 行に 1 組、名前=値 の形式で入力します。値は自動で URL エンコードされます。"/>
+                <TextBox Name="Query" Style="{StaticResource Editor}" Tag="keyword=東京&#10;limit=20" AutomationProperties.Name="クエリパラメーター"/>
+              </DockPanel>
+            </TabItem>
+            <TabItem Header="ヘッダー">
+              <DockPanel>
+                <TextBlock DockPanel.Dock="Top" Style="{StaticResource Help}" Text="1 行に 1 つ、名前: 値 の形式で入力します。API キーなども指定できます。"/>
+                <TextBox Name="Headers" Style="{StaticResource Editor}" Tag="Accept: application/json&#10;X-Request-Id: demo" AutomationProperties.Name="リクエストヘッダー"/>
+              </DockPanel>
+            </TabItem>
+            <TabItem Header="ボディ">
+              <DockPanel>
+                <DockPanel DockPanel.Dock="Top" Margin="0,0,0,11">
+                  <TextBlock VerticalAlignment="Center" Text="Content-Type" Margin="0,0,12,0"/>
+                  <ComboBox Name="ContentType" Height="33" IsEditable="True" AutomationProperties.Name="Content-Type"/>
+                </DockPanel>
+                <TextBlock DockPanel.Dock="Top" Style="{StaticResource Help}" Text="本文は入力した形式で送信します。文字コードの既定は UTF-8 です。"/>
+                <TextBox Name="Body" Style="{StaticResource Editor}" Tag="{}&#123;&quot;name&quot;: &quot;東京&quot;&#125;" AutomationProperties.Name="リクエスト本文"/>
+              </DockPanel>
+            </TabItem>
+            <TabItem Header="認証">
+              <ScrollViewer VerticalScrollBarVisibility="Auto">
+                <StackPanel Margin="0,0,8,0">
+                  <TextBlock Text="認証方式" Margin="0,0,0,6"/>
+                  <ComboBox Name="Auth" Height="34" AutomationProperties.Name="認証方式"/>
+                  <StackPanel Name="BasicUser" Visibility="Collapsed">
+                    <TextBlock Text="ユーザー名" Margin="0,13,0,6"/>
+                    <TextBox Name="User" Height="34" AutomationProperties.Name="ユーザー名"/>
+                  </StackPanel>
+                  <StackPanel Name="Credentials" Visibility="Collapsed">
+                    <TextBlock Name="SecretTitle" Margin="0,13,0,6"/>
+                    <PasswordBox Name="Secret" Height="34" Padding="8,5" BorderBrush="#CDCDCD" SelectionBrush="#666666" AutomationProperties.Name="トークンまたはパスワード"/>
+                  </StackPanel>
+                  <TextBlock Style="{StaticResource Help}" Margin="0,15,0,0" Text="このタブのユーザー名・パスワード・トークンは履歴に保存されません。独自の認証ヘッダーは「なし」を選び、ヘッダータブで指定します。"/>
+                </StackPanel>
+              </ScrollViewer>
+            </TabItem>
+          </TabControl>
+        </DockPanel>
+      </Border>
+      <GridSplitter Grid.Column="1" HorizontalAlignment="Stretch" Background="Transparent" ResizeBehavior="PreviousAndNext"/>
+      <Border Grid.Column="2" Style="{StaticResource Card}">
+        <DockPanel>
+          <DockPanel DockPanel.Dock="Top" Height="32">
+            <TextBlock Text="実行結果" Style="{StaticResource Heading}"/>
+            <TextBlock Name="Metrics" HorizontalAlignment="Right" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"
+                       Foreground="#444444" FontFamily="Segoe UI, Meiryo UI" FontWeight="SemiBold" FontSize="14" Text="未実行"/>
+          </DockPanel>
+          <TabControl Name="ResultTabs">
+            <TabItem Header="本文">
+              <Grid>
+                <TextBox Name="Response" Style="{StaticResource Viewer}" AutomationProperties.Name="レスポンス本文"/>
+                <StackPanel Name="Empty" HorizontalAlignment="Center" VerticalAlignment="Center" IsHitTestVisible="False">
+                  <Path Data="M4,2 H34 Q38,2 38,6 V27 Q38,31 34,31 H4 Q0,31 0,27 V6 Q0,2 4,2 Z M0,11 H38 M6,6.5 H9 M12,6.5 H15 M9,18 L13,21 L9,24 M17,24 H26"
+                        Stroke="#818181" StrokeThickness="1.6" HorizontalAlignment="Center"/>
+                  <TextBlock Name="EmptyTitle" Text="レスポンスを待っています" HorizontalAlignment="Center" FontWeight="Bold" FontSize="15" Margin="0,15,0,6"/>
+                  <TextBlock Name="EmptyDetail" Text="URL を入力し、送信を押してください。" Foreground="#777777" HorizontalAlignment="Center"/>
+                </StackPanel>
+              </Grid>
+            </TabItem>
+            <TabItem Header="ヘッダー"><TextBox Name="ResponseHeaders" Style="{StaticResource Viewer}" Tag="受信したヘッダーを表示します。" AutomationProperties.Name="レスポンスヘッダー"/></TabItem>
+            <TabItem Header="分析"><TextBox Name="Analysis" Style="{StaticResource Viewer}" FontFamily="Meiryo UI" TextBlock.LineHeight="23" Tag="結果に基づく指摘と次の確認事項を表示します。" AutomationProperties.Name="応答分析"/></TabItem>
+            <TabItem Header="DNS"><TextBox Name="Dns" Style="{StaticResource Viewer}" FontFamily="Meiryo UI" TextBlock.LineHeight="24" Tag="対象ホストの名前解決結果を表示します。" AutomationProperties.Name="DNS 確認結果"/></TabItem>
+          </TabControl>
+        </DockPanel>
+      </Border>
+    </Grid>
+
+    <Border Grid.Row="3" Background="White" BorderBrush="#DDDDDD" BorderThickness="0,1,0,0" Padding="21,0">
+      <DockPanel>
+        <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+          <CheckBox Name="IncludeBody" Content="Excel に本文を含める（マスクなし）" IsChecked="True" Margin="12,0,18,0"
+                    ToolTip="レスポンス本文には個人情報や認証情報が含まれる場合があります。共有前に確認してください。"/>
+          <Button Name="SaveText" Content="分析を保存" ToolTip="本文を含まないテキストレポートを保存します。" IsEnabled="False"/>
+          <Button Name="SaveExcel" Style="{StaticResource Primary}" IsEnabled="False" Margin="9,0,0,0">
+            <StackPanel Orientation="Horizontal">
+              <Path Data="M7,0 V10 M3,6 L7,10 L11,6 M0,10 V14 H14 V10" Stroke="White" StrokeThickness="1.4" Margin="0,0,8,0" VerticalAlignment="Center"/>
+              <TextBlock Text="Excel 出力"/>
+            </StackPanel>
+          </Button>
+        </StackPanel>
+        <TextBlock Name="Status" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" Foreground="#505050"
+                   ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}" Text="準備完了"/>
+      </DockPanel>
+    </Border>
+  </Grid>
+</Window>

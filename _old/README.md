@@ -1,0 +1,102 @@
+# REST API Client
+
+Windows 11 の Windows PowerShell 5.1 で動く、日本語の REST API 実行ツールです。WPF の画面からリクエストを組み立て、DNS 確認、送信、応答の分析、Excel とテキストへの保存ができます。追加モジュールや Excel 本体は出力時に必要ありません。
+
+## 起動
+
+`RestApiTool.bat` をダブルクリックします。`RestApiTool.ps1`、`RestApiTool.xaml`、`lib` フォルダーは同じ階層に置いてください。`lib\ReportTemplate.xlsx` は出力用のひな型です。移動・編集せずに使用してください。
+
+PowerShell から起動する場合は、このフォルダーで次を実行します。
+
+```powershell
+powershell.exe -NoLogo -NoProfile -STA -ExecutionPolicy RemoteSigned -File .\RestApiTool.ps1
+```
+
+BAT も同じオプションで起動します。実行ポリシーの指定はそのプロセス内に限ります。ダウンロードしたファイルや組織のポリシーにより起動できない場合は、発行元と内容を確認し、組織の手順に従ってください。[Microsoft の実行ポリシーの説明](https://learn.microsoft.com/ja-jp/powershell/module/microsoft.powershell.core/about/about_execution_policies?view=powershell-5.1)
+
+## 使い方
+
+1. HTTP メソッドと、`https://` または `http://` から始まる URL を入力します。メソッドは GET、POST、PUT、PATCH、DELETE、HEAD、OPTIONS に対応します。
+2. 左側のタブでクエリ、ヘッダー、ボディ、認証を設定します。薄い灰色の入力例は送信されません。
+3. 必要なら **DNS 確認** で名前解決だけを実行します。**送信前に DNS 確認** は既定でオンです。オンのまま **送信** すると、その時点で再度確認し、名前解決に失敗した場合は HTTP 送信を中止します。
+4. **送信** を押します。右側で本文、受信ヘッダー、分析、DNS を切り替えられます。重要・注意の指摘があれば分析を先に表示します。画面中央の境界をドラッグすると左右の幅を調整できます。
+5. **Excel 出力** または **分析を保存** で直近の結果を保存します。DNS 単独の結果や通信失敗も保存できます。次の実行や入力のクリア、履歴の読み込みで前の結果は消えるので、必要な結果は先に保存してください。
+
+### 入力例
+
+たとえば `https://api.example.com/v1/items` を自分の利用可能な API の URL に置き換え、次のように入力します。
+
+**クエリ**には 1 行に 1 組ずつ入力します。同じキーの繰り返し、空の値、値に含まれる `=` を扱えます。
+
+```text
+keyword=東京 本社
+tag=red
+tag=blue
+empty=
+```
+
+クエリ欄の名前と値は URL エンコードして既存のクエリの後ろに追加します。すでにエンコード済みのクエリは URL 欄に入れてください。URL 内の認証情報や `#` フラグメントは使用できません。
+
+**ヘッダー**も 1 行ごとに指定します。
+
+```text
+Accept: application/json
+X-Request-Id: sample-001
+```
+
+`Host`、`Content-Length`、`Transfer-Encoding`、`Connection`、`Proxy-Authorization`、`Upgrade`、`Expect` は手動指定できません。
+
+**ボディ**には POST、PUT、PATCH などで送るテキストを入力します。例は `application/json` です。
+
+```json
+{"name":"東京","active":true}
+```
+
+- Content-Type は一覧から選択または直接入力できます。ヘッダー欄に記載した場合はそちらを優先します。文字コードは既定で UTF-8 です。別の文字コードは `charset` で指定します。
+- フォーム形式では `name=value&count=1` など、送信する形式に整えた本文を入力します。ファイル添付用の multipart 組み立て機能はありません。
+- GET と HEAD ではボディと Content-Type ヘッダーを設定できません。受け取りたい形式は Accept で指定します。
+- **認証**では Bearer または Basic を選べます。Bearer ではトークン部分だけを入力します。手動で Authorization を指定する場合や API キーを独自ヘッダーで送る場合は「なし」を選択します。機密情報を送る場合は HTTPS を使用してください。
+
+## DNS、通信、分析の見方
+
+- DNS は端末の名前解決機能で確認し、IPv4・IPv6 と所要時間を記録します。キャッシュや hosts も利用されます。IP アドレスの直接指定では DNS 問い合わせを省略します。プロキシなどの影響により、表示したアドレスと実際の接続先が異なる場合があります。
+- HTTP タイムアウトは 1～300 秒で既定は 30 秒です。事前 DNS の待ち時間は別枠で設定時間と 10 秒の短い方です。HTTP 所要時間は送信開始から本文の受信終了または中断までです。ヘッダー受信時間も記録します。
+- TLS 証明書の検証は有効です。自動リダイレクト、アプリによる自動再送、前回の Cookie の自動引き継ぎは行いません。**中止** やタイムアウトの後も、サーバーで処理済みの場合があります。更新系は再送前に反映状況を確認してください。
+- 4xx・5xx でも応答を取得し、観測事実、考えられる原因・影響、次の確認事項を表示します。認証や権限、レート制限、Retry-After、中継側の失敗、HTML 混入、文字コード、例外情報、JSON 内の部分失敗などを端末内で調べます。比較可能な応答では Content-Length と本文サイズの不一致も検出します。診断用の外部サービスにデータを転送しません。
+- HTTP 200 でも `success` が false の項目などを調べます。たとえば `$.results[2].success` は results 配列の 3 件目を指します。JSON の解析は深さ 64 まで、項目の走査は 1,000 項目、項目からの指摘は 10 件までです。独自仕様により誤検出や見落としがあり得ます。DNS 1 秒、HTTP 3 秒は遅延を調べるための目安です。
+- 保持する本文は gzip・deflate 展開後で最大 2 MiB です。超過時は先頭部分だけを残し、画面・レポートに明記して JSON 判定を省略します。代表的なバイナリ形式や未展開の圧縮データは Base64 で表示します。
+
+診断の参考仕様は [HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110.html)、[HTTP 429](https://www.rfc-editor.org/rfc/rfc6585.html#section-4)、[Bearer のエラー](https://www.rfc-editor.org/rfc/rfc6750.html#section-3.1)、[Problem Details](https://www.rfc-editor.org/rfc/rfc9457.html#section-3.1.2) です。
+
+## 履歴と再利用
+
+**履歴に保存** を有効にすると、HTTP 呼び出しを試みた直近 30 件を `%LOCALAPPDATA%\RestApiTool\history.dat` に保存します。保存内容が同じリクエストは先頭にまとめます。上部の **実行履歴** から選び **読み込む** を押すと、入力を復元します。自動送信はしません。**履歴を消去** は確認後に全件を削除します。
+
+- URL、クエリ、ボディ、メソッド、通常のヘッダー、Content-Type、認証方式、タイムアウト、事前 DNS 設定を保存します。履歴ファイルは Windows の [DPAPI](https://learn.microsoft.com/ja-jp/dotnet/api/system.security.cryptography.protecteddata?view=netframework-4.8.1) で現在のユーザー用に暗号化します。
+- 認証タブのユーザー名・パスワード・トークンは保存しません。ヘッダー名に `Authorization`、`Cookie`、`Token`、`Key`、`Secret`、`Password`、`Signature` を含む行も除きます。復元時に必要な値を再入力してください。
+- **URL、クエリ、ボディは復元できる形で保存されます。** 保存したくない内容があるときは、送信前に **履歴に保存** をオフにします。送信結果は履歴に保存されません。
+
+## レポート
+
+Excel はモノトーン、Meiryo UI の `.xlsx` 形式です。**分析を保存** は本文を含まない UTF-8 BOM 付きの `.txt` です。
+
+| シート | 記録内容 |
+| --- | --- |
+| 実行概要 | 実行日時、URL、ステータス、所要時間、本文サイズ、DNS 結果とアドレス |
+| 分析 | 重要度、観測した事実、考えられる原因・影響、次の確認事項 |
+| ヘッダー | 送信設定と受信ヘッダー。通信ライブラリが追加した送信項目は含みません |
+| レスポンス | 受信本文を順番に分割した文字列。Excel で使用できない制御文字は置き換えます |
+
+レポートではクエリ値を伏せ、Excel のヘッダー値はメディアタイプ、レート制限、追跡用 ID などの許可項目だけを表示します。リクエスト本文は出力しません。
+
+**Excel のレスポンス本文は既定でマスクされません。** 認証情報や個人情報を含む場合は **Excel に本文を含める** をオフにしてください。レポート自体は暗号化されません。共有前に URL のパス、ホスト名、IP アドレス、追跡用 ID も確認してください。
+
+## テスト
+
+このフォルダーで次を実行します。
+
+```powershell
+powershell.exe -NoProfile -STA -ExecutionPolicy RemoteSigned -File .\tests\Test-RestApiTool.ps1
+```
+
+一時的なループバック HTTP サーバーと専用の一時履歴で、入力検証、DNS、送受信、分析、Excel、履歴、画面操作を確認します。外部 API や通常の履歴は使用しません。

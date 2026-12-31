@@ -3,12 +3,18 @@ on: { push: { branches: ['verify/rest-api-review'] } }
 permissions: { contents: read }
 jobs:
   exp:
-    strategy: { fail-fast: false, matrix: { part: [exp3, exp4] } }
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { part: new, cmd: '.\tests\Test-RestApiTool.ps1' }
+          - { part: old, cmd: '.\_exp\oldtest.ps1' }
+          - { part: perf-old, cmd: '.\_exp\exp2.ps1 -Root .\_old' }
+          - { part: perf-new, cmd: '.\_exp\exp2.ps1 -Root .' }
     runs-on: windows-latest
-    timeout-minutes: 20
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
       - name: run
         shell: cmd
-        run: |
-          if "${{ matrix.part }}"=="base" (powershell.exe -NoProfile -STA -ExecutionPolicy RemoteSigned -File .\tests\Test-RestApiTool.ps1) else (powershell.exe -NoProfile -STA -ExecutionPolicy RemoteSigned -File .\_exp\${{ matrix.part }}.ps1)
+        run: powershell.exe -NoProfile -STA -ExecutionPolicy RemoteSigned -File ${{ matrix.cmd }}

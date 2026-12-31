@@ -7,10 +7,10 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { part: new, cmd: '.\tests\Test-RestApiTool.ps1' }
-          - { part: old, cmd: '.\_exp\oldtest.ps1' }
-          - { part: perf-old, cmd: '.\_exp\exp2.ps1 -Root .\_old' }
-          - { part: perf-new, cmd: '.\_exp\exp2.ps1 -Root .' }
+          - { part: new, cmd: '.\tests\Test-RestApiTool.ps1', cmd2: '' }
+          - { part: old, cmd: '.\_exp\oldtest.ps1', cmd2: '' }
+          - { part: perf, cmd: '.\_exp\exp2.ps1 -Root .\_old', cmd2: '.\_exp\exp2.ps1 -Root .' }
+    name: ${{ matrix.part }}
     runs-on: windows-latest
     timeout-minutes: 15
     steps:
@@ -18,3 +18,7 @@ jobs:
       - name: run
         shell: cmd
         run: powershell.exe -NoProfile -STA -ExecutionPolicy RemoteSigned -File ${{ matrix.cmd }}
+      - name: run2
+        if: matrix.cmd2 != ''
+        shell: cmd
+        run: powershell.exe -NoProfile -STA -ExecutionPolicy RemoteSigned -File ${{ matrix.cmd2 }}

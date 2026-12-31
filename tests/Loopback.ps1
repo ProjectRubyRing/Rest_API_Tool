@@ -3,6 +3,7 @@
 param($Listener, $Requests)
 $ErrorActionPreference = 'Stop'
 $utf8 = [Text.Encoding]::UTF8
+$sjis = [Text.Encoding]::GetEncoding(932)
 while ($true) {
     try { $client = $Listener.AcceptTcpClient() }
     catch [Net.Sockets.SocketException] { if (!$Listener.Server.IsBound) { return }; throw }
@@ -62,7 +63,35 @@ while ($true) {
                 $output = $memory.ToArray()
                 $memory.Dispose()
             }
+            '/deflate' {
+                $extra = "Content-Encoding: deflate`r`n"
+                $memory = [IO.MemoryStream]::new()
+                $memory.WriteByte(0x78)
+                $memory.WriteByte(0x9c)
+                $compress = [IO.Compression.DeflateStream]::new($memory, [IO.Compression.CompressionMode]::Compress, $true)
+                $compress.Write($output, 0, $output.Length)
+                $compress.Dispose()
+                $output = $memory.ToArray()
+                $memory.Dispose()
+            }
+            '/bad-gzip' { $status = '500 Internal Server Error'; $extra = "Content-Encoding: gzip`r`n"; $output = $utf8.GetBytes('{"message":"圧縮なし"}') }
+            '/windows-31j' { $type = 'text/plain; charset=Windows-31J'; $output = $sjis.GetBytes('髙橋①の応答') }
+            '/utf8' { $type = 'application/json; charset=utf8' }
+            '/utf16' { $type = 'application/json; charset=utf-16'; $output = [byte[]](@(0xfe,0xff) + [Text.Encoding]::BigEndianUnicode.GetBytes('{"name":"東京"}')) }
+            '/xml' { $type = 'application/xml'; $output = $sjis.GetBytes('<?xml version="1.0" encoding="Shift_JIS"?><name>東京</name>') }
+            '/html-meta' { $type = 'text/html'; $output = $sjis.GetBytes('<html><head><meta charset="Shift_JIS"><title>受付停止</title></head></html>') }
+            '/big-ja' { $type = 'text/plain; charset=utf-8'; $output = $utf8.GetBytes('あ' * 699051) }
+            '/excel' { $type = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'; $output = [byte[]]@(0x50,0x4b,3,4,20,0,6,0) }
+            '/log' { $type = 'text/plain'; $output = $utf8.GetBytes("[INFO] started`n[WARN] retry") }
+            '/trace' { $status = '500 Internal Server Error'; $output = $utf8.GetBytes('{"trace":"java.lang.IllegalStateException\n\tat java.base/java.lang.Thread.run(Thread.java:840)"}') }
+            '/blank-lines' { $type = 'text/plain'; $output = $utf8.GetBytes('start' + "`n" * 30000 + 'end') }
+            '/many' {
+                $items = foreach ($n in 1..1200) { '{"id":' + $n + ',"success":' + ($n -ne 3).ToString().ToLowerInvariant() + '}' }
+                $output = $utf8.GetBytes('{"results":[' + ($items -join ',') + ']}')
+            }
+            '/blank-id' { $extra = "X-Request-Id: `r`n" }
         }
+        if ($route -eq '/drop') { continue }
         $declared = $output.Length
         if ($route -eq '/incomplete') { $declared += 10 }
         $prelude = $utf8.GetBytes("HTTP/1.1 $status`r`nContent-Type: $type`r`nContent-Length: $declared`r`n" + $extra + "Connection: close`r`n`r`n")

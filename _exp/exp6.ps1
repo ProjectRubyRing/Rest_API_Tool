@@ -11,7 +11,7 @@ function Req($route, $method='GET') { [pscustomobject]@{ Url="$ep/$route"; Query
 Sec 'history made by the old version'
 $h=Join-Path $env:TEMP 'compat.dat'; Remove-Item $h -ErrorAction SilentlyContinue
 $old = "powershell.exe"; $mk="`$ErrorActionPreference='Stop'; . '$Root\_old\lib\Report.ps1'; `$r=[pscustomobject]@{Method='POST';Url='https://a.example/x?y=1';Query='q=日本';Headers='X-A: 1';ContentType='application/json';Body='{`"a`":`"東京📝`"}';Auth='Bearer';Timeout='30';CheckDns=`$true}; `$null=Update-ApiHistory '$h' `$r; `$r.Method='PUT'; `$null=Update-ApiHistory '$h' `$r"
-$enc=[Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($mk)); & powershell.exe -NoProfile -EncodedCommand $enc
+$enc=[Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($mk)); $null = & powershell.exe -NoProfile -EncodedCommand $enc 2>$null
 $r=@(Read-ApiHistory $h); "new reads old: $($r.Count) $($r[0].Method) $($r[0].Body) $($r[0].Query) CheckDns=$($r[0].CheckDns)"
 $q=[pscustomobject]@{Method='PUT';Url='https://a.example/x?y=1';Query='q=日本';Headers='X-A: 1';ContentType='application/json';Body='{"a":"東京📝"}';Auth='Bearer';Timeout='30';CheckDns=$true}
 $s=@(Update-ApiHistory $h $q); "same request merged: $($s.Count)"
@@ -24,7 +24,7 @@ $srv.Route('/hugegz',"HTTP/1.1 200 OK`r`nContent-Type: text/plain`r`nContent-Enc
 Sec 'overwrite on FAT32 / exFAT / share'
 foreach($fs in 'fat32','exfat','ntfs'){ $v="$env:TEMP\$fs.vhd"; @("create vdisk file=`"$v`" maximum=200 type=expandable","select vdisk file=`"$v`"",'attach vdisk','create partition primary',"format fs=$fs quick",'assign letter=W') | Set-Content "$env:TEMP\d.txt" -Encoding ASCII; $null=diskpart /s "$env:TEMP\d.txt"; Start-Sleep 1
  Try-It $fs { Write-ApiFile 'W:\a.bin' ([byte[]](1,2)); Write-ApiFile 'W:\a.bin' ([byte[]](3)); "$fs $((Get-Volume W).FileSystem): overwrite ok, bytes=$([IO.File]::ReadAllBytes('W:\a.bin') -join ','), files=$((Get-ChildItem W:\ -File).Count)" }
- @("select vdisk file=`"$v`"",'detach vdisk') | Set-Content "$env:TEMP\d.txt" -Encoding ASCII; $null=diskpart /s "$env:TEMP\d.txt"; Remove-Item $v }
+ @("select vdisk file=`"$v`"",'detach vdisk') | Set-Content "$env:TEMP\d.txt" -Encoding ASCII; $null=diskpart /s "$env:TEMP\d.txt"; }
 Try-It 'share' { $d="$env:TEMP\sh"; $null=mkdir $d -Force; $null=New-SmbShare -Name rat -Path $d -FullAccess Everyone; Write-ApiFile '\\localhost\rat\a.bin' ([byte[]](1,2)); Write-ApiFile '\\localhost\rat\a.bin' ([byte[]](3)); "share overwrite ok $([IO.File]::ReadAllBytes("$d\a.bin") -join ',')"; Remove-SmbShare rat -Force }
 Sec 'errors'
 $q=Req ok; $q.Url='http://127.0.0.1:1/x'; Try-It refused { $x=Invoke-ApiCheck $q; "$($x.Error)"; $x.Findings | % { "  [$($_.Level)] $($_.Fact) | $($_.Cause) | $($_.Next)" } }

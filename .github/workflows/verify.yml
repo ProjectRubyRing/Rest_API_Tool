@@ -8,7 +8,7 @@ jobs:
       matrix:
         include:
           - { part: new, cmd: '.\tests\Test-RestApiTool.ps1', cmd2: '' }
-          - { part: exp1, cmd: '.\_exp\exp1.ps1 -Root .', cmd2: '' }
+          - { part: sample, cmd: '.\_exp\sample.ps1 -Root .\_old -Tag old', cmd2: '.\_exp\sample.ps1 -Root . -Tag new' }
           - { part: exp6, cmd: '.\_exp\exp6.ps1', cmd2: '' }
     name: ${{ matrix.part }}
     runs-on: windows-latest

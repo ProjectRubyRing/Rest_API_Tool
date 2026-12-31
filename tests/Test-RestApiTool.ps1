@@ -316,8 +316,10 @@ try {
         $null = Invoke-ApiCheck (Get-TestRequest blank-lines)
         $watch.Elapsed.TotalSeconds -lt 5
     }
+    $result = Invoke-ApiCheck (Get-TestRequest blank-id)
+    Assert-ApiCase 'UTF-8 の受信ヘッダーを読める形で示す' { $result.ResponseHeaders['X-Message'] -ceq '受付完了' }
     Assert-ApiCase '値のない許可ヘッダーもレポートに残す' {
-        Export-ApiReport (Invoke-ApiCheck (Get-TestRequest blank-id)) $book
+        Export-ApiReport $result $book
         (Get-TestSheet $book 'worksheets/sheet3').InnerText.Contains('X-Request-Id（値なし）')
     }
 

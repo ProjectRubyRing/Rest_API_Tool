@@ -11,6 +11,7 @@ function Format-ApiError {
     # 画面・レポートでは日本語で示し、調査に使えるよう元のコードも残す。
     if ($Code -eq 'Canceled') { return '中止' }
     if ($Code -eq 'Timeout') { return 'タイムアウト' }
+    if ($Code -eq 'TLS') { return 'TLS 接続の失敗' }
     if ($Code -in 'タイムアウト','アドレスなし') { return $Code }
     $label = switch -Regex ($Code) {
         'TimedOut' { '接続のタイムアウト'; break }
@@ -215,12 +216,13 @@ function Get-ApiAnalysis {
             'Refused|ConnectFailure|Unreachable' { '接続先に接続できませんでした。ポート番号、サービスの起動状態、プロキシやネットワークの経路を確認してください。'; $next = $unreached; break }
             default {
                 '応答を受け取り終える前に、通信が切れました。接続先とプロキシのログを確認してください。'
+                if (!$Result.Code -and $Result.Uri.Scheme -eq 'https') { 'URL のポートが HTTPS に対応していない場合にも起こります。' }
                 if (!$Result.Code -and $Result.Method -in 'GET','HEAD') {
                     $next = 'リクエストがサーバーに届いている可能性があります。GET と HEAD では、応答がないまま接続が切れると .NET が 1 回だけ送り直すため、サーバーのログに同じリクエストが 2 件残る場合があります。'
                 }
             }
         }
-        Write-ApiFinding -Level '重要' -Fact "通信が完了しませんでした（$(Format-ApiError $Result.Error)）。" -Cause $detail -Next $next
+        Write-ApiFinding -Level '重要' -Fact "通信が完了しませんでした（$(Format-ApiError $Result.Error)）。" -Cause (-join $detail) -Next $next
     }
     if (!$Result.Sent) { return }
     if ($Result.Uri.Scheme -eq 'http' -and !$Result.Uri.IsLoopback) {

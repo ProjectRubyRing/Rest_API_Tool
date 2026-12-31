@@ -172,6 +172,20 @@ function Get-ApiHeaderMap {
     return $values
 }
 
+function Get-ApiResponseHeader {
+    param($Response)
+    $values = Get-ApiHeaderMap $Response
+    # 日本語を UTF-8 のまま入れるサーバーがある。.NET は 1 バイトずつ読むため、読めるものは戻す。
+    $strict = [Text.UTF8Encoding]::new($false, $true)
+    foreach ($name in @($values.Keys)) {
+        if ($values[$name] -cmatch '[\x80-\xff]' -and $values[$name] -cnotmatch '[^\x00-\xff]') {
+            try { $values[$name] = $strict.GetString([Text.Encoding]::GetEncoding(28591).GetBytes($values[$name])) }
+            catch [Text.DecoderFallbackException] { continue }
+        }
+    }
+    return $values
+}
+
 function Resolve-ApiHost {
     param([uri]$Uri, [int]$Timeout, [Threading.CancellationToken]$Token = [Threading.CancellationToken]::None)
     $dns = [pscustomobject]@{
@@ -356,7 +370,7 @@ function Invoke-ApiHttp {
             $response = $send.Result
             $Result.HeaderMs = $clock.ElapsedMilliseconds
             $Result.Code = [int]$response.StatusCode
-            $Result.ResponseHeaders = Get-ApiHeaderMap $response
+            $Result.ResponseHeaders = Get-ApiResponseHeader $response
             $media = $response.Content.Headers.ContentType
             # aws-chunked は S3 の転送用の印で、本文の圧縮形式ではない。
             $coding = @($response.Content.Headers.ContentEncoding | Where-Object { $_ -notin 'identity','aws-chunked' }) -join ','

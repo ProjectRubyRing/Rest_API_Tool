@@ -89,7 +89,7 @@ while ($true) {
                 $items = foreach ($n in 1..1200) { '{"id":' + $n + ',"success":' + ($n -ne 3).ToString().ToLowerInvariant() + '}' }
                 $output = $utf8.GetBytes('{"results":[' + ($items -join ',') + ']}')
             }
-            '/blank-id' { $extra = "X-Request-Id: `r`n" }
+            '/blank-id' { $extra = "X-Request-Id: `r`nX-Message: 受付完了`r`n" }
         }
         if ($route -eq '/drop') { continue }
         $declared = $output.Length

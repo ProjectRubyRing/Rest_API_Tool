@@ -19,7 +19,7 @@ function Get-ApiUri {
 
     $Url = $Url.Trim()
     $uri = $null
-    if ($Url -match '[\x00-\x20\\#]' -or $Url -notmatch '^https?://' -or
+    if ($Url -match '[\x00-\x20\\#]|^https?://[^/?]*@' -or $Url -notmatch '^https?://' -or
         -not [Uri]::TryCreate($Url, [UriKind]::Absolute, [ref]$uri) -or
         -not $uri.Host -or $uri.UserInfo -or $uri.Port -lt 1) {
         throw [IO.InvalidDataException]::new('http:// または https:// から始まる URL を指定してください。空白・認証情報・フラグメントは使用できません。')
@@ -98,8 +98,15 @@ function ConvertTo-ApiMessage {
             $encoding = [Text.Encoding]::UTF8
             $media = $null
             if ($type) {
-                if ($type -match '[\r\n]' -or -not [Net.Http.Headers.MediaTypeHeaderValue]::TryParse($type, [ref]$media)) {
+                # ボディ欄で直接指定した値も、ヘッダー欄と同じ文字の制限を受ける。
+                if ($type -cmatch '[^\t\x20-\x7e\xa0-\xff]') {
+                    throw [IO.InvalidDataException]::new('Content-Type にそのまま送れない文字があります。改行や日本語を含めずに指定してください。')
+                }
+                if (-not [Net.Http.Headers.MediaTypeHeaderValue]::TryParse($type, [ref]$media)) {
                     throw [IO.InvalidDataException]::new('Content-Type の形式を確認してください。')
+                }
+                if (@($media.Parameters | Where-Object { $_.Name -eq 'charset' }).Count -gt 1) {
+                    throw [IO.InvalidDataException]::new('Content-Type の charset は 1 つだけ指定してください。')
                 }
                 if ($media.CharSet) {
                     try { $encoding = Get-ApiEncoding $media.CharSet }
@@ -148,7 +155,7 @@ function ConvertTo-ApiMessage {
                     $credential = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($Request.User + ':' + $Request.Secret))
                 }
                 'Bearer' {
-                    if ($Request.Secret -cnotmatch '^[\x21-\x7e]+$') { throw [IO.InvalidDataException]::new('Bearer のトークンは、先頭の Bearer を除き、空白や全角文字を含めずに入力してください。') }
+                    if ($Request.Secret -cnotmatch '^[\x21-\x7e]+\z') { throw [IO.InvalidDataException]::new('Bearer のトークンは、先頭の Bearer を除き、空白や全角文字を含めずに入力してください。') }
                     $credential = $Request.Secret
                 }
                 default { throw [IO.InvalidDataException]::new('認証方式を確認してください。') }
@@ -177,7 +184,8 @@ function Get-ApiResponseHeader {
     $values = Get-ApiHeaderMap $Response
     # 日本語を UTF-8 のまま入れるサーバーがある。.NET は 1 バイトずつ読むため、読めるものは戻す。
     $strict = [Text.UTF8Encoding]::new($false, $true)
-    foreach ($name in @($values.Keys)) {
+    # 応答に Keys というヘッダーがある場合も、辞書のキー一覧を取得する。
+    foreach ($name in @($values.get_Keys())) {
         if ($values[$name] -cmatch '[\x80-\xff]' -and $values[$name] -cnotmatch '[^\x00-\xff]') {
             try { $values[$name] = $strict.GetString([Text.Encoding]::GetEncoding(28591).GetBytes($values[$name])) }
             catch [Text.DecoderFallbackException] { continue }
@@ -191,6 +199,7 @@ function Resolve-ApiHost {
     $dns = [pscustomobject]@{
         Name = $Uri.IdnHost; State = '未実施'; Addresses = @(); Ms = $null; Error = ''
     }
+    if ($Token.IsCancellationRequested) { $dns.State = '中止'; return $dns }
     if (!$Timeout) { return $dns }
     $ip = $null
     if ([ipaddress]::TryParse($dns.Name, [ref]$ip)) {
@@ -224,28 +233,37 @@ function Resolve-ApiHost {
 }
 
 function Expand-ApiBody {
-    param([byte[]]$Bytes, [string]$Coding, [int]$Limit)
-    $source = [IO.MemoryStream]::new($Bytes, $false)
+    param([byte[]]$Bytes, [string]$Coding, [int]$Limit, [int]$Count = $Bytes.Length, [switch]$Probe)
+    $source = [IO.MemoryStream]::new($Bytes, 0, $Count, $false)
     $plain = [IO.MemoryStream]::new()
+    $stream = $null
     $failed = $false
     try {
         if ($Coding -match 'gzip$') { $stream = [IO.Compression.GZipStream]::new($source, [IO.Compression.CompressionMode]::Decompress) }
         else {
             # deflate は zlib 形式が仕様どおりだが、2 バイトの見出しを付けないサーバーもある。
-            if ($Bytes.Length -ge 2 -and ($Bytes[0] -band 15) -eq 8 -and ($Bytes[0] * 256 + $Bytes[1]) % 31 -eq 0) { $source.Position = 2 }
+            if ($Count -ge 2 -and ($Bytes[0] -band 15) -eq 8 -and ($Bytes[0] * 256 + $Bytes[1]) % 31 -eq 0) { $source.Position = 2 }
             $stream = [IO.Compression.DeflateStream]::new($source, [IO.Compression.CompressionMode]::Decompress)
         }
         $buffer = [byte[]]::new(65536)
         try {
             while ($plain.Length -le $Limit) {
-                $read = $stream.Read($buffer, 0, $buffer.Length)
+                $read = $stream.Read($buffer, 0, [Math]::Min($buffer.Length, [int]($Limit + 1 - $plain.Length)))
                 if (!$read) { break }
                 $plain.Write($buffer, 0, $read)
             }
         } catch [IO.InvalidDataException] { $failed = $true }
-        $stream.Dispose()
+        # 受信中は上限を超えたときだけ結果を返す。途中のデータはコピーしない。
+        if ($Probe -and $plain.Length -le $Limit) { return }
+        # .NET Framework の GZipStream は末尾が欠けていても例外を出さないことがある。
+        # 完全に読み終えたときだけ gzip の ISIZE（圧縮前の長さ）と照合する。
+        if ($Coding -match 'gzip$' -and $plain.Length -le $Limit -and
+            ($Count -lt 18 -or [BitConverter]::ToUInt32($Bytes, $Count - 4) -ne $plain.Length)) {
+            $failed = $true
+        }
         [pscustomobject]@{ Bytes = $plain.ToArray(); Failed = $failed }
     } finally {
+        if ($null -ne $stream) { $stream.Dispose() }
         $plain.Dispose()
         $source.Dispose()
     }
@@ -256,7 +274,7 @@ function Test-ApiBinary {
     $type = $Media.MediaType
     if ($type -match '^(image/(?!svg)|audio/|video/|font/|application/(octet-stream|zip|pdf|gzip|protobuf))') { return $true }
     if ($type -match '^text/|[/+](json|xml)$' -or $Media.CharSet) { return $false }
-    if ([BitConverter]::ToString($Bytes, 0, [Math]::Min($Bytes.Length, 2)) -in 'FF-FE','FE-FF') { return $false }
+    if ([BitConverter]::ToString($Bytes, 0, [Math]::Min($Bytes.Length, 4)) -match '^(FF-FE|FE-FF|00-00-FE-FF|EF-BB-BF)') { return $false }
     # Excel など種類の多い形式は、テキストに現れない 0 のバイトで見分ける。
     return [Array]::IndexOf($Bytes, [byte]0, 0, [Math]::Min($Bytes.Length, 8192)) -ge 0
 }
@@ -268,6 +286,7 @@ function Find-ApiEncoding {
     $head = [BitConverter]::ToString($Bytes, 0, [Math]::Min($Bytes.Length, 4))
     if ($head.StartsWith('EF-BB-BF')) { $found.Encoding = [Text.Encoding]::UTF8 }
     elseif ($head -eq 'FF-FE-00-00') { $found.Encoding = [Text.Encoding]::UTF32 }
+    elseif ($head -eq '00-00-FE-FF') { $found.Encoding = [Text.UTF32Encoding]::new($true, $true) }
     elseif ($head.StartsWith('FF-FE')) { $found.Encoding = [Text.Encoding]::Unicode }
     elseif ($head.StartsWith('FE-FF')) { $found.Encoding = [Text.Encoding]::BigEndianUnicode }
     elseif ($Media.CharSet) {
@@ -289,18 +308,27 @@ function Find-ApiEncoding {
     return $found
 }
 
+function ConvertFrom-ApiText {
+    param([byte[]]$Bytes, [Text.Encoding]$Encoding, [bool]$Complete)
+    if ($Complete) { return $Encoding.GetString($Bytes) }
+    # 途中で切れた本文では、末尾に残った 1 文字の一部を文字化けとして表示しない。
+    $chars = [char[]]::new($Encoding.GetMaxCharCount($Bytes.Length))
+    $count = $Encoding.GetDecoder().GetChars($Bytes, 0, $Bytes.Length, $chars, 0, $false)
+    return [string]::new($chars, 0, $count)
+}
+
 function Convert-ApiResponse {
-    param($Result, [byte[]]$Bytes, $Media, [string]$ContentEncoding)
+    param($Result, [byte[]]$Bytes, $Media, [string]$ContentEncoding, $Expanded, [switch]$InputTruncated)
     $limit = 2MB
     $Result.ReceivedBytes = $Bytes.Length
-    $Result.Truncated = $Bytes.Length -gt $limit
+    $Result.Truncated = $InputTruncated.IsPresent
     $binary = $false
     if ($Bytes.Length -and $ContentEncoding) {
-        if ($ContentEncoding -match '^(x-)?gzip$|^deflate$') {
-            $expanded = Expand-ApiBody $Bytes $ContentEncoding $limit
-            if ($expanded.Failed) { $Result.ExpandFailed = $ContentEncoding }
-            if ($expanded.Bytes.Length -or !$expanded.Failed) {
-                $Bytes = $expanded.Bytes
+        if ($ContentEncoding -in 'gzip','x-gzip','deflate') {
+            if (!$Expanded) { $Expanded = Expand-ApiBody $Bytes $ContentEncoding $limit }
+            if ($Expanded.Failed -and !$Result.Truncated -and !$Result.Error) { $Result.ExpandFailed = $ContentEncoding }
+            if ($Expanded.Bytes.Length -or !$Expanded.Failed) {
+                $Bytes = $Expanded.Bytes
                 $Result.Expanded = $ContentEncoding
             } else {
                 # 圧縮されていない本文に Content-Encoding だけが付いた場合は、そのまま読める。
@@ -324,14 +352,17 @@ function Convert-ApiResponse {
     $charset = Find-ApiEncoding $Bytes $Media
     $Result.CharsetUnsupported = $charset.Unsupported
     $Result.Encoding = $charset.Encoding.WebName
-    if ($Result.Truncated -or $Result.Error -or $Result.ExpandFailed) {
-        # 途中で切れた本文では、末尾に残った 1 文字の一部を文字化けとして表示しない。
-        $chars = [char[]]::new($charset.Encoding.GetMaxCharCount($Bytes.Length))
-        $count = $charset.Encoding.GetDecoder().GetChars($Bytes, 0, $Bytes.Length, $chars, 0, $false)
-        $text = [string]::new($chars, 0, $count)
-    } else { $text = $charset.Encoding.GetString($Bytes) }
+    # 本文に元から含まれる U+FFFD と、変換に失敗した文字を区別する。
+    $encoding = $charset.Encoding.Clone()
+    $encoding.DecoderFallback = [Text.DecoderFallback]::ExceptionFallback
+    $complete = !($Result.Truncated -or $Result.Error -or $Result.ExpandFailed)
+    try { $text = ConvertFrom-ApiText $Bytes $encoding $complete }
+    catch [Text.DecoderFallbackException] {
+        $Result.CharsetWarning = $true
+        $encoding.DecoderFallback = [Text.DecoderReplacementFallback]::new('�')
+        $text = ConvertFrom-ApiText $Bytes $encoding $complete
+    }
     $Result.Body = $text.TrimStart([char]0xfeff)
-    $Result.CharsetWarning = $Result.Body.IndexOf([char]0xfffd) -ge 0
 }
 
 function Get-ApiErrorCode {
@@ -359,6 +390,8 @@ function Invoke-ApiHttp {
     $response = $null
     $media = $null
     $coding = ''
+    $expanded = $null
+    $limit = $wireLimit = 2MB
     $data = [IO.MemoryStream]::new()
     $clock = [Diagnostics.Stopwatch]::StartNew()
     $Result.Sent = $true
@@ -379,16 +412,20 @@ function Invoke-ApiHttp {
             # 本文を待つ時間にも同じ期限を適用し、1 バイト余分に読んで上限ちょうどと区別する。
             $stream = $response.Content.ReadAsStreamAsync().GetAwaiter().GetResult()
             $buffer = [byte[]]::new(65536)
-            $limit = 2MB
+            $compressed = $coding -in 'gzip','x-gzip','deflate'
+            # 圧縮で少し大きくなるデータも、展開後の 2 MiB まで保持できるようにする。
+            if ($compressed) { $wireLimit += 64KB }
             $probe = 64KB
-            while ($data.Length -le $limit) {
-                $read = $stream.ReadAsync($buffer, 0, [Math]::Min($buffer.Length, [int]($limit + 1 - $data.Length)), $source.Token)
+            while ($data.Length -le $wireLimit) {
+                $read = $stream.ReadAsync($buffer, 0, [Math]::Min($buffer.Length, [int]($wireLimit + 1 - $data.Length)), $source.Token)
                 $read.Wait($source.Token)
                 if (!$read.Result) { break }
                 $data.Write($buffer, 0, $read.Result)
-                if ($coding -match 'gzip$|^deflate$' -and $data.Length -ge $probe) {
+                if ($compressed -and $data.Length -ge $probe -and $data.Length -lt $wireLimit -and
+                    $data.Length -ne $response.Content.Headers.ContentLength) {
                     # 展開後に上限を超えると分かった時点で、残りの受信をやめる。
-                    if ((Expand-ApiBody $data.ToArray() $coding $limit).Bytes.Length -gt $limit) { break }
+                    $expanded = Expand-ApiBody $data.GetBuffer() $coding $limit -Count $data.Length -Probe
+                    if ($expanded) { break }
                     $probe *= 2
                 }
             }
@@ -399,7 +436,10 @@ function Invoke-ApiHttp {
         }
         $Result.HttpMs = $clock.ElapsedMilliseconds
         if ($null -ne $response) {
-            try { Convert-ApiResponse -Result $Result -Bytes $data.ToArray() -Media $media -ContentEncoding $coding }
+            try {
+                Convert-ApiResponse -Result $Result -Bytes $data.ToArray() -Media $media -ContentEncoding $coding `
+                    -Expanded $expanded -InputTruncated:($data.Length -gt $wireLimit)
+            }
             catch { if (!$Result.Error) { $Result.Error = Get-ApiErrorCode $_.Exception } }
         }
     } finally {
@@ -412,7 +452,7 @@ function Invoke-ApiHttp {
 
 function Invoke-ApiCheck {
     param($Request, [switch]$DnsOnly, [Threading.CancellationToken]$Token = [Threading.CancellationToken]::None)
-    if ($Request.Timeout -notmatch '^[0-9]{1,3}$' -or [int]$Request.Timeout -notin 1..300) {
+    if ($Request.Timeout -notmatch '^[0-9]{1,3}\z' -or [int]$Request.Timeout -lt 1 -or [int]$Request.Timeout -gt 300) {
         throw [IO.InvalidDataException]::new('タイムアウトには 1 ～ 300 秒の整数を指定してください。')
     }
     $message = $null
@@ -435,12 +475,11 @@ function Invoke-ApiCheck {
         $dnsTimeout = 0
         if ($DnsOnly -or $Request.CheckDns) { $dnsTimeout = [Math]::Min(10, $result.Timeout) }
         $result.Dns = Resolve-ApiHost -Uri $uri -Timeout $dnsTimeout -Token $Token
-        if (!$DnsOnly -and $result.Dns.State -notin '失敗','中止') {
-            if ($Token.IsCancellationRequested) { $result.Error = 'Canceled' }
-            else {
-                $result.RequestHeaders = Get-ApiHeaderMap $message
-                Invoke-ApiHttp -Message $message -Result $result -Timeout $result.Timeout -Token $Token
-            }
+        if ($result.Dns.State -eq '中止' -or ($Token.IsCancellationRequested -and $result.Dns.State -ne '失敗')) {
+            $result.Error = 'Canceled'
+        } elseif (!$DnsOnly -and $result.Dns.State -ne '失敗') {
+            $result.RequestHeaders = Get-ApiHeaderMap $message
+            Invoke-ApiHttp -Message $message -Result $result -Timeout $result.Timeout -Token $Token
         }
         try { $result.Findings = @(Get-ApiAnalysis $result) }
         catch {

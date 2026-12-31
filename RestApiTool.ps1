@@ -69,7 +69,9 @@ function Show-ApiResult {
         if ($address.Contains(':')) { $details += "IPv6　$address" }
         else { $details += "IPv4　$address" }
     }
-    $details += @('', '端末の名前解決結果です。キャッシュや hosts が使われる場合があります。')
+    if ($dns.State -eq 'IP 直接指定') { $details += @('', 'IP アドレスが指定されたため、名前解決を省略しました。') }
+    elseif ($dns.State -eq '未実施') { $details += @('', '送信前の DNS 確認はオフです。') }
+    else { $details += @('', 'この PC での名前解決結果です。キャッシュや hosts ファイルが使われる場合があります。') }
     $Ui.Dns.Text = $details -join "`r`n"
     $Ui.Analysis.Text = Format-ApiAnalysis $Result
     $Ui.ResponseHeaders.Text = ($Result.ResponseHeaders.GetEnumerator() | ForEach-Object {
@@ -88,17 +90,19 @@ function Show-ApiResult {
     $Ui.Metrics.Text = $status
     if (!$Result.Sent) { $Ui.ResultTabs.SelectedIndex = 3 }
     if ($Result.Code) {
-        $Ui.Metrics.Text = "HTTP $($Result.Code)     $($Result.HttpMs) ms     $($Result.Bytes.ToString('N0')) B"
+        $Ui.Metrics.Text = "HTTP $($Result.Code)     $($Result.HttpMs) ms"
+        if ($null -ne $Result.Bytes) { $Ui.Metrics.Text += "     $($Result.Bytes.ToString('N0')) B" }
         $issues = @($Result.Findings | Where-Object { $_.Level -ne '情報' }).Count
         $status += "　　重要・注意 $issues 件"
         if ($issues) { $Ui.ResultTabs.SelectedIndex = 2 }
-        if ($Result.Truncated) { $status += '　本文は先頭 2 MiB' }
+        if ($Result.Truncated) { $status += '　本文は先頭部分のみ（最大 2 MiB）' }
         if ($Result.Encoding -eq 'Base64') { $status += '　Base64 表示' }
     }
     if ($Result.Error -or $dns.State -in '失敗','中止') {
         $Ui.ResultTabs.SelectedIndex = 2
         if ($Result.Error) {
             $Ui.Metrics.Text = Format-ApiError $Result.Error
+            if ($Result.Code) { $Ui.Metrics.Text = "HTTP $($Result.Code)　$($Ui.Metrics.Text)" }
             if ($null -ne $Result.HttpMs) { $Ui.Metrics.Text += "     $($Result.HttpMs) ms" }
         }
         if (!$Result.Sent) { $status += '　HTTP 未送信' }
@@ -189,7 +193,7 @@ function Invoke-ApiWork {
             $operation = [pscustomobject]@{ Result = $result; Saved = $null; Warning = '' }
             if ($Remember -and $result.Sent) {
                 try { $operation.Saved = @(Update-ApiHistory $HistoryPath $Data) }
-                catch [Security.Cryptography.CryptographicException] {
+                catch [Security.Cryptography.CryptographicException], [IO.InvalidDataException] {
                     $operation.Warning = '履歴を読み取れないため、今回の内容は保存していません。「履歴を消去」を押すと、次回から保存できます。'
                 } catch {
                     $operation.Warning = '履歴を保存できません。ファイルの権限・使用状況を確認してください。'
@@ -352,7 +356,11 @@ function Get-ApiWindow {
     })
     # 画面を表示した後に部品を読み込み、起動も最初の送信も待たせない。
     $window.Add_ContentRendered({ Start-ApiRunspace $this.Tag })
-    $window.Add_Closed({ if ($this.Tag.Runspace) { $this.Tag.Runspace.Dispose() } })
+    $window.Add_Closed({
+        # 初回実行の前に閉じた場合にも、先読み用の PowerShell を解放する。
+        if ($this.Tag.Loader) { $this.Tag.Loader.Dispose() }
+        if ($this.Tag.Runspace) { $this.Tag.Runspace.Dispose() }
+    })
     return $window
 }
 

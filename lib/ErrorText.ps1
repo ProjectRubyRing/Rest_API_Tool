@@ -11,11 +11,11 @@ function Format-ApiError {
         'TimedOut' { '接続のタイムアウト'; break }
         'TLS|TrustFailure|SecureChannel' { 'TLS 接続の失敗'; break }
         'HostNotFound|NoData|NameResolution' { 'ホスト名が見つからない'; break }
-        'TryAgain' { 'DNS サーバーが応答しない'; break }
-        'Refused' { '接続の拒否'; break }
-        'ConnectFailure|Unreachable' { '接続できない'; break }
+        'TryAgain' { '一時的な名前解決エラー'; break }
+        'Refused' { '接続先による拒否'; break }
+        'ConnectFailure|Unreachable' { '接続の失敗'; break }
         'Reset|Aborted|Closed|KeepAlive|ReceiveFailure|SendFailure|IOException' { '通信の切断'; break }
         default { '通信エラー' }
     }
-    "${label}: $Code"
+    "$label [$Code]"
 }

@@ -10,10 +10,10 @@ function Write-ApiFinding {
 function Get-HttpFinding {
     param([int]$Code)
     $rules = @{
-        200 = @('OK','HTTP としては成功しています。','業務処理も成功しているか、件数が想定どおりかを、本文と API 仕様で確認してください。')
+        200 = @('OK','サーバーはリクエストを正常に処理したと応答しました。','本文の処理結果や件数が想定どおりか、API の仕様と照らし合わせてください。')
         201 = @('Created','データが作成されました。','Location ヘッダーや本文で、作成されたデータの ID を確認してください。')
         202 = @('Accepted','依頼は受け付けられましたが、処理が完了したかどうかはまだ分かりません。','API 仕様にある進捗確認用の URL やジョブ ID で、完了を確認してください。')
-        204 = @('No Content','成功です。本文がないのは正常な動作です。','反映結果を確かめる場合は、参照用の API を実行してください。')
+        204 = @('No Content','処理は成功しました。このステータスでは本文は返りません。','反映結果を確かめる場合は、参照用の API を実行してください。')
         206 = @('Partial Content','データの一部だけが返されています。','Range と Content-Range を見比べ、必要な範囲がそろっているか確認してください。')
         304 = @('Not Modified','前回の取得から更新がないと判定されています。','更新があるはずの場合は、送信した If-None-Match や If-Modified-Since の値を確認してください。')
         400 = @('Bad Request','必須パラメーターの不足、型の誤り、本文の構文エラーなどが考えられます。','本文のエラー内容と API 仕様を見比べてください。クエリを二重にエンコードしていないかも確認してください。')
@@ -23,7 +23,7 @@ function Get-HttpFinding {
         405 = @('Method Not Allowed','この URL では、指定した HTTP メソッドを使えない可能性があります。','Allow ヘッダーと API 仕様で、使えるメソッドを確認してください。')
         406 = @('Not Acceptable','サーバーが、指定された形式で応答を返せない可能性があります。','Accept ヘッダーの値と、API が対応する形式を見比べてください。')
         407 = @('Proxy Authentication Required','途中のプロキシが認証を求めています。','この PC のプロキシ設定と、Proxy-Authenticate ヘッダーを確認してください。')
-        408 = @('Request Timeout','サーバーが、リクエストの受信を待ちきれずに打ち切った可能性があります。','送信した本文のサイズ、回線の状態、サーバー側の受信タイムアウトを確認してください。')
+        408 = @('Request Timeout','サーバーが制限時間内にリクエスト全体を受信できなかった可能性があります。','送信した本文のサイズ、回線の状態、サーバー側の受信タイムアウトを確認してください。')
         409 = @('Conflict','重複した登録、またはほかの更新との競合が考えられます。','対象データの現在の状態を確認してください。同じ処理がすでに完了していないかも確認してください。')
         412 = @('Precondition Failed','If-Match などの更新条件が、現在のデータと合っていない可能性があります。','最新のデータを取得し直し、ETag や更新日時を比べてください。')
         413 = @('Payload Too Large','送信した本文が、受信できるサイズの上限を超えた可能性があります。','ゲートウェイとアプリの両方で、リクエストサイズの上限を確認してください。')
@@ -33,7 +33,7 @@ function Get-HttpFinding {
         500 = @('Internal Server Error','アプリの内部、または DB や外部 API などの依存先でエラーが起きた可能性があります。','実行日時とリクエスト ID を手がかりに、アプリの例外ログと依存先のログを確認してください。')
         502 = @('Bad Gateway','ゲートウェイやロードバランサーが、バックエンドから正しい応答を受け取れなかった可能性があります。','中継側のログと、バックエンドの稼働状況・接続設定・応答形式を確認してください。')
         503 = @('Service Unavailable','一時的な過負荷、メンテナンス、正常な接続先がない状態が考えられます。','稼働状況、ヘルスチェックの結果、リソースの使用量、Retry-After を確認してください。')
-        504 = @('Gateway Timeout','ゲートウェイやロードバランサーが、バックエンドの応答を待ちきれずに打ち切った可能性があります。','中継側のタイムアウト設定と、バックエンド・DB・外部 API の処理時間を見比べてください。')
+        504 = @('Gateway Timeout','ゲートウェイやロードバランサーが、制限時間内にバックエンドから応答を受け取れなかった可能性があります。','中継側のタイムアウト設定と、バックエンド・DB・外部 API の処理時間を見比べてください。')
     }
     $level = '情報'
     if ($Code -ge 400) { $level = '重要' }
@@ -48,30 +48,65 @@ function Get-HttpFinding {
     Write-ApiFinding -Level $level -Fact "HTTP $Code $($rule[0])".TrimEnd() -Cause $rule[1] -Next $rule[2]
 }
 
+# JavaScriptSerializer は引用符のないキー、単一引用符、NaN、先頭の余分な 0 なども受け付ける。
+# 字句だけを確認し、括弧やカンマの対応と深さの検査は解析器に任せる。
+$script:ApiJsonTokens = [regex]::new('(?x)
+    \A (?> (?:
+        [\x20\t\r\n,\[\]{}:]+
+      | " (?<large> (?> [^"\\\x00-\x1f]{65536,} ) ) " (?= [\x20\t\r\n]* (?: [,\]}] | \z ) )
+      | " (?> (?: [^"\\\x00-\x1f]+ | \\ (?: ["\\/bfnrt] | u [0-9a-fA-F]{4} ) )* ) "
+      | (?: true | false | null | -? (?: 0 | [1-9][0-9]* ) (?: \.[0-9]+ )? (?: [eE][+-]?[0-9]+ )? )
+        (?= [\x20\t\r\n,\]}] | \z ) (?! [\x20\t\r\n]* : )
+    )+ ) \z', 'Compiled')
+
 function Get-JsonDiagnostic {
-    param([string]$Body, [int]$Code, [switch]$ProblemDetails, [switch]$Guess)
+    param([string]$Body, [int]$Code, [switch]$ProblemDetails, [switch]$Guess, [switch]$MissingType)
     $parser = [Web.Script.Serialization.JavaScriptSerializer]::new()
     $parser.RecursionLimit = 64
     $root = $null
-    $valid = $true
-    try { $root = $parser.DeserializeObject($Body) }
-    catch [ArgumentException], [InvalidOperationException], [FormatException], [OverflowException] { $valid = $false }
-    # 解析器は {'a':1} や {a:1} も受け付けるが、JSON の仕様では誤り。
-    if ($Body -match '^\s*\{\s*[^\s"}]') { $valid = $false }
+    $tokens = $script:ApiJsonTokens.Match($Body)
+    $valid = $tokens.Success
+    $originals = $null
+    $typeAlias = $null
+    if ($valid) {
+        # エスケープのない長い文字列値は検査済み。解析用のコピーでは代わりに短い ID を使う。
+        # 診断に必要な値だけ後で取り出す。項目名は置き換えない。
+        $large = $tokens.Groups['large'].Captures
+        if ($large.Count) {
+            $originals = @{}
+            $short = [Text.StringBuilder]::new()
+            $offset = 0
+            foreach ($part in $large) {
+                $id = [guid]::NewGuid().ToString('N')
+                $originals[$id] = $part
+                $null = $short.Append($Body, $offset, $part.Index - $offset).Append($id)
+                $offset = $part.Index + $part.Length
+            }
+            $Body = $short.Append($Body, $offset, $Body.Length - $offset).ToString()
+        }
+        # __type は解析器が型指定として扱う。解析用のコピーだけで退避し、表示時は元の名前を使う。
+        if ($Body.Contains('"__type"')) {
+            $typeAlias = '__type_' + [guid]::NewGuid().ToString('N')
+            $Body = $Body -creplace '(?<!\\)"__type"(?=\s*:)', ('"' + $typeAlias + '"')
+            $parser.MaxJsonLength = $Body.Length
+        }
+        try { $root = $parser.DeserializeObject($Body) }
+        catch [ArgumentException], [InvalidOperationException], [FormatException], [OverflowException] { $valid = $false }
+    }
     if (!$valid) {
         # Content-Type が JSON でなければ、[INFO] で始まるログなどを JSON の誤りとして扱わない。
         if ($Guess) { return }
         Write-ApiFinding -Level '注意' -Fact '本文を JSON として解析できません。' -Cause '構文の誤り、途中で切れたデータ、文字コードの違いなどが考えられます。' -Next '本文の先頭と末尾、引用符、括弧、カンマを確認してください。入れ子が 64 段を超える JSON は、このツールでは解析できません。'
         return
     }
-    if ($Guess) {
+    if ($Guess -and !$MissingType) {
         Write-ApiFinding -Level '注意' -Fact '本文は JSON ですが、Content-Type は JSON ではありません。' -Cause 'サーバーの Content-Type の設定誤り、または中継での変換が考えられます。' -Next 'Accept と、応答の Content-Type を見比べてください。'
     }
 
     $empty = ''
     if ($null -eq $root) { $empty = 'null' }
     elseif ($root -is [array] -and !$root.Length) { $empty = '空の配列' }
-    elseif ($root -is [Collections.IDictionary] -and !$root.psbase.Count) { $empty = '空のオブジェクト' }
+    elseif ($root -is [Collections.IDictionary] -and !$root.get_Count()) { $empty = '空のオブジェクト' }
     if ($empty) {
         Write-ApiFinding -Level '情報' -Fact "JSON の中身がありません（$empty）。" -Cause '条件に合うデータがない可能性があります。' -Next '検索条件、ページ番号、参照できる範囲を確認し、期待した件数と見比べてください。'
         return
@@ -89,33 +124,44 @@ function Get-JsonDiagnostic {
     $visited = 0
     $signals = 0
     $limited = $partial = $false
+    $successKeys = 'success','ok','succeeded'
+    $errorKeys = 'error','errors','errorCode','error_code','fault','faultcode'
+    $statusKeys = 'status','statusCode','status_code'
+    $messageKeys = 'error','errorCode','error_code','code','message','detail','error_description','faultstring'
+    $valueKeys = $successKeys + $errorKeys + $statusKeys
     while ($queue.Count -and !$limited) {
         $entry = $queue.Dequeue()
         $node = $entry.Value
         if ($node -is [array]) {
             for ($i = 0; $i -lt $node.Length; $i++) {
                 # 1,000 個を超える要素を待たせても、項目の上限に達して調べられない。
-                if ($i -ge 10000 -or $queue.Count -gt 1000) { $partial = $true; break }
+                if ($i -ge 10000 -or $queue.Count -ge 1000) { $partial = $true; break }
                 $value = $node[$i]
-                if (($value -is [array] -or $value -is [Collections.IDictionary]) -and $value.psbase.Count -gt 0) {
+                if (($value -is [array] -and $value.Length) -or ($value -is [Collections.IDictionary] -and $value.get_Count())) {
                     $queue.Enqueue(@{ Value = $value; Path = "$($entry.Path)[$i]" })
                 }
             }
             continue
         }
         if ($node -isnot [Collections.IDictionary]) { continue }
-        foreach ($key in $node.psbase.Keys) {
+        # get_Keys / get_Count は同名の JSON 項目と衝突せず、項目ごとの PSBase の生成も避けられる。
+        foreach ($key in $node.get_Keys()) {
             if (++$visited -gt 1000 -or $signals -ge 10) { $limited = $true; break }
             $value = $node[$key]
             if ($null -eq $value) { continue }
-            $path = $entry.Path
-            if ($key -match '^[a-zA-Z_][a-zA-Z0-9_-]{0,40}$') { $path += ".$key" }
-            else { $path += '[…]' }
             $complex = $value -is [array] -or $value -is [Collections.IDictionary]
-            if ($complex -and $value.psbase.Count -gt 0) { $queue.Enqueue(@{ Value = $value; Path = $path }) }
+            if ($complex) {
+                if (($value -is [array] -and !$value.Length) -or ($value -is [Collections.IDictionary] -and !$value.get_Count())) { continue }
+            } elseif ($key -notin $valueKeys -and $key -notin $messageKeys) { continue }
+            if ($originals -and $value -is [string] -and $originals.ContainsKey($value)) { $value = $originals[$value].Value }
+            $path = $entry.Path
+            if ($key -ceq $typeAlias) { $path += '.__type' }
+            elseif ($key -cmatch '^[a-zA-Z_][a-zA-Z0-9_-]{0,40}\z') { $path += ".$key" }
+            else { $path += '[…]' }
+            if ($complex) { $queue.Enqueue(@{ Value = $value; Path = $path }) }
             $signal = ''
             # 本文の自由記述には機密データが含まれ得るため、根拠はパスと検出した分類に限定する。
-            if ($value -is [string] -and $key -in 'error','errorCode','code','message','detail','error_description','faultstring') {
+            if ($value -is [string] -and $key -in $messageKeys) {
                 if ($value -eq 'invalid_token') {
                     Write-ApiFinding -Level '注意' -Fact "$path が invalid_token です。" -Cause 'アクセストークンの期限切れ、失効、形式の誤りが考えられます。' -Next 'トークンの有効期限、発行元、対象 API、利用環境を確認してください。トークンそのものは共有しないでください。'
                     $signals++
@@ -133,21 +179,23 @@ function Get-JsonDiagnostic {
                 }
             }
             $text = ''
-            if (!$complex) { $text = "$value".Trim().ToLowerInvariant() }
-            if ($key -in 'success','ok','succeeded' -and $text -in 'false','0') {
+            if (!$complex) {
+                if ($key -notin $valueKeys) { continue }
+                $text = "$value".Trim().ToLowerInvariant()
+            }
+            if ($key -in $successKeys -and $text -in 'false','0') {
                 $signal = "$path が $text です。"
-            } elseif ($key -in 'error','errors','errorCode','error_code','fault','faultcode' -and
-                (($complex -and $value.psbase.Count -gt 0) -or (!$complex -and $text -notmatch '^(0*|false|none|null|ok|success)$'))) {
-                $signal = "$path にエラー情報らしい値があります。"
-            } elseif ($key -in 'status','statusCode','status_code' -and $text -match '^(fail|failed|failure|error|ng|[45]\d\d)$' -and
-                !($ProblemDetails -and $path -eq '$.status')) {
+            } elseif ($key -in $errorKeys -and ($complex -or $text -notmatch '^(0*|false|none|null|ok|success)$')) {
+                $signal = "$path にエラーを示す可能性のある値があります。"
+            } elseif ($key -in $statusKeys -and $text -match '^(fail|failed|failure|error|ng|[45]\d\d)$' -and
+                !($ProblemDetails -and $path -eq '$.status' -and $text -match '^[45][0-9]{2}$')) {
                 $signal = "$path が $("$value".Trim()) です。"
             }
             if ($signal) {
                 $signals++
-                $cause = 'アプリが、処理に失敗した詳細を返している可能性があります。'
-                if ($Code -lt 300) { $cause = 'HTTP は成功でも、業務エラーや一部の項目だけの失敗が起きている可能性があります。' }
-                Write-ApiFinding -Level '注意' -Fact $signal -Cause $cause -Next '本文のこの位置にある値と、前後のメッセージやエラーコードを確認し、API 仕様の成功条件と見比べてください。'
+                $cause = 'アプリが処理に失敗した理由を返している可能性があります。'
+                if ($Code -lt 300) { $cause = 'HTTP ステータスは成功を示していますが、業務処理の一部または全部が失敗した可能性があります。' }
+                Write-ApiFinding -Level '注意' -Fact $signal -Cause $cause -Next '本文の該当箇所と前後のメッセージを確認し、API の仕様にある成功条件と照らし合わせてください。'
             }
         }
     }
@@ -172,7 +220,7 @@ function Get-ApiAnalysis {
     $dns = $Result.Dns
     if ($dns.State -eq '失敗') {
         $next = 'ホスト名と、接続中のネットワークを確認してください。同じ PC で Resolve-DnsName を実行した結果とも比べてください。'
-        if (!$Result.DnsOnly) { $next += 'プロキシ側でだけ名前解決できる環境では、「送信前に DNS 確認」をオフにすると送信できます。' }
+        if (!$Result.DnsOnly) { $next += 'プロキシ側で名前解決する環境では、「送信前に DNS 確認」をオフにしてから送信してください。' }
         Write-ApiFinding -Level '重要' -Fact "名前解決に失敗しました（$(Format-ApiError $dns.Error)）。HTTP は送信していません。" -Cause 'ホスト名の誤り、社内 DNS や VPN への未接続、DNS サーバーの応答の遅れが考えられます。' -Next $next
     } elseif ($dns.State -eq '中止' -or $Result.Error -eq 'Canceled') {
         if ($Result.Sent) {
@@ -180,11 +228,13 @@ function Get-ApiAnalysis {
         } else {
             Write-ApiFinding -Level '注意' -Fact '送信する前に実行を中止しました。' -Cause 'HTTP は送信していません。' -Next '必要であれば、もう一度実行してください。'
         }
+    } elseif ($Result.DnsOnly -and $dns.State -eq 'IP 直接指定') {
+        Write-ApiFinding -Level '情報' -Fact 'URL に IP アドレスが指定されています。' -Cause '名前解決は不要なため、DNS への問い合わせを省略しました。HTTP は送信していません。' -Next '指定したアドレスとポート番号が正しいか確認してください。'
     } elseif ($Result.DnsOnly) {
-        Write-ApiFinding -Level '情報' -Fact "DNS 確認の結果は「$($dns.State)」です。" -Cause 'この PC で名前解決だけを行いました。HTTP は送信していません。' -Next 'アドレスが、想定した接続先のものか確認してください。実際に接続できるか、TLS に問題がないかは、送信して確かめてください。'
+        Write-ApiFinding -Level '情報' -Fact 'ホスト名から IP アドレスを取得しました。' -Cause 'この PC で名前解決だけを行いました。HTTP は送信していません。' -Next '取得した IP アドレスが想定どおりか確認してください。接続の可否や TLS の状態は、実際に送信すると確認できます。'
     }
     if ($dns.Ms -ge 1000) {
-        Write-ApiFinding -Level '注意' -Fact "名前解決に $($dns.Ms.ToString('N0')) ms かかりました。" -Cause '目安の 1 秒を超えています。DNS サーバーの応答やネットワークが遅い可能性があります。' -Next 'DNS 確認を何回か実行し、毎回遅いか確かめてください。続く場合は、利用中の DNS サーバーを確認してください。'
+        Write-ApiFinding -Level '注意' -Fact "名前解決に $($dns.Ms.ToString('N0')) ms かかりました。" -Cause '所要時間が 1 秒以上です。DNS サーバーの応答やネットワークが遅い可能性があります。' -Next 'DNS 確認を何回か実行し、毎回遅いか確かめてください。続く場合は、利用中の DNS サーバーを確認してください。'
     }
     if ($Result.Error -and $Result.Error -ne 'Canceled') {
         $next = 'リクエストがサーバーに届き、処理されている可能性があります。更新系の操作は、再送の前に、実行日時を手がかりに反映状況を確認してください。'
@@ -210,7 +260,7 @@ function Get-ApiAnalysis {
         Write-ApiFinding -Level '注意' -Fact '暗号化されない HTTP で通信しました。' -Cause '通信の内容を、途中で読み取られる可能性があります。' -Next '認証情報や機密データを扱う場合は、HTTPS の URL を使えるか確認してください。'
     }
     if (!$Result.Code) { return }
-    Get-HttpFinding $Result.Code
+    if (!$Result.Error -or $Result.Code -ge 300) { Get-HttpFinding $Result.Code }
     $headers = $Result.ResponseHeaders
     if ($Result.Code -ge 400) {
         foreach ($name in 'X-Request-Id','X-Correlation-Id','X-Amzn-RequestId','Traceparent') {
@@ -221,10 +271,19 @@ function Get-ApiAnalysis {
         }
     }
     if ($headers['Retry-After']) {
-        $wait = $headers['Retry-After']
-        $fact = 'Retry-After ヘッダーで、再実行できる日時が指定されています。'
-        if ($wait -match '^\d{1,10}$') { $fact = "Retry-After ヘッダーで、$wait 秒待つよう指定されています。" }
-        Write-ApiFinding -Level '注意' -Fact $fact -Cause '一時的な利用制限やメンテナンスの可能性があります。' -Next '指定された時間が過ぎてから再実行してください。このツールは自動では再送しません。'
+        $wait = $headers['Retry-After'].Trim()
+        $retry = $null
+        $cause = '一時的な利用制限やメンテナンスの可能性があります。'
+        $next = '再送しても処理が重複しないことを確認し、指定の時間が過ぎてから再実行してください。'
+        if ($wait -match '^[0-9]{1,10}$') { $fact = "Retry-After は応答の受信後に $wait 秒待つよう指定しています。" }
+        elseif ([Net.Http.Headers.RetryConditionHeaderValue]::TryParse($wait, [ref]$retry) -and $retry.Date) {
+            $fact = "Retry-After が指定する再実行の目安は $($retry.Date.ToLocalTime().ToString('yyyy-MM-dd HH:mm:ss zzz'))（この PC の時刻）です。"
+        } else {
+            $fact = 'Retry-After から待ち時間を読み取れませんでした。'
+            $cause = 'ヘッダーの値を秒数または日時として解釈できません。'
+            $next = '受信ヘッダーと API の仕様で、再実行できる時刻を確認してください。'
+        }
+        Write-ApiFinding -Level '注意' -Fact $fact -Cause $cause -Next $next
     }
     foreach ($name in 'RateLimit-Remaining','X-RateLimit-Remaining') {
         if ($headers[$name] -eq '0') {
@@ -237,32 +296,33 @@ function Get-ApiAnalysis {
         Write-ApiFinding -Level '注意' -Fact "通信に $($Result.HttpMs.ToString('N0')) ms かかりました（応答ヘッダーを受け取るまで $($Result.HeaderMs.ToString('N0')) ms）。" -Cause $phase -Next '3 秒以上を遅延の目安にしています。ふだんの所要時間や、サービスの目標値と比べてください。'
     }
     if ($Result.CharsetUnsupported) {
-        Write-ApiFinding -Level '注意' -Fact "本文の文字コードの指定（$($Result.CharsetUnsupported)）に対応していないため、UTF-8 として表示しました。" -Cause '本文が正しく表示されていない可能性があります。' -Next 'サーバーが指定した charset の値と、実際の文字コードを確認してください。'
-    } elseif ($Result.CharsetWarning) {
+        Write-ApiFinding -Level '注意' -Fact "指定された文字コードに対応していないため、$($Result.Encoding) で本文を表示しました。" -Cause '本文が正しく表示されていない可能性があります。' -Next 'Content-Type の charset や本文中の文字コード指定を、実際の文字コードと照らし合わせてください。'
+    }
+    if ($Result.CharsetWarning) {
         Write-ApiFinding -Level '注意' -Fact "本文に、文字コード $($Result.Encoding) では読み取れない文字がありました。" -Cause '実際の文字コードが指定と違うか、データが壊れている可能性があります。' -Next 'Content-Type の charset と、サーバーが実際に出力している文字コードを確認してください。'
     }
     if ($Result.ExpandFailed) {
-        Write-ApiFinding -Level '注意' -Fact "Content-Encoding は $($Result.ExpandFailed) ですが、本文をその形式で展開できませんでした。" -Cause '圧縮されていない本文に誤ってヘッダーが付いたか、圧縮データが壊れている可能性があります。' -Next 'サーバーと中継側の圧縮設定を確認してください。Accept-Encoding: identity を指定すると、圧縮しない応答を求められます。'
+        Write-ApiFinding -Level '注意' -Fact "Content-Encoding は $($Result.ExpandFailed) ですが、本文を正常に展開できませんでした。" -Cause '圧縮形式の指定が誤っているか、データが壊れている可能性があります。JSON の解析は省略しました。' -Next 'サーバーと中継側の圧縮設定を確認してください。Accept-Encoding: identity を指定すると、圧縮しない応答を求められます。'
     }
     # HEAD では本文がないため比較しない。圧縮された本文は、展開する前のバイト数で比べる。
     $declared = 0L
-    if (!$Result.Truncated -and $Result.Method -ne 'HEAD' -and $Result.Code -notin 204,205,304 -and
+    if (!$Result.Truncated -and $Result.Error -notin 'Timeout','Canceled' -and $Result.Method -ne 'HEAD' -and $Result.Code -notin 204,205,304 -and
         !$headers['Transfer-Encoding'] -and
         [long]::TryParse($headers['Content-Length'], [ref]$declared) -and $Result.ReceivedBytes -ne $declared) {
-        Write-ApiFinding -Level '重要' -Fact "Content-Length は $($declared.ToString('N0')) バイトですが、読み取れた本文は $($Result.ReceivedBytes.ToString('N0')) バイトでした。" -Cause '転送が途中で切れたか、サーバーが誤った長さを設定している可能性があります。本文が欠けているおそれがあるため、JSON の解析は省略しました。' -Next 'もう一度取得しても同じか確かめ、サーバーと中継側の転送ログを確認してください。'
+        Write-ApiFinding -Level '重要' -Fact "Content-Length は $($declared.ToString('N0')) バイトですが、読み取れた本文は $($Result.ReceivedBytes.ToString('N0')) バイトでした。" -Cause '通信が途中で切れたか、サーバーが誤った長さを設定した可能性があります。本文が不完全な可能性があるため、JSON の解析を省略しました。' -Next 'サーバーと中継側の転送ログを確認してください。更新を伴う場合は、再送前に処理の結果を確認してください。'
         return
     }
     if ($Result.Truncated) {
-        Write-ApiFinding -Level '注意' -Fact '本文が大きいため、先頭の 2 MiB だけを保持しています。' -Cause '残りの本文は取得していません。JSON の解析は省略しました。' -Next 'ページの指定や検索条件の絞り込みで、応答を小さくできるか確認してください。'
+        Write-ApiFinding -Level '注意' -Fact 'サイズの上限に達したため、本文の先頭部分だけを保持しています（最大 2 MiB）。' -Cause '本文全体を確認できないため、JSON の解析を省略しました。' -Next 'ページを分けて取得するか、検索条件を絞って応答を小さくできるか確認してください。'
         return
     }
     if ($Result.Error) {
-        $fact = '本文を受信する前に、通信が終わりました。'
-        if ($Result.Bytes) { $fact = "本文は、途中の $($Result.Bytes.ToString('N0')) バイトまでしか受信できていません。" }
-        Write-ApiFinding -Level '注意' -Fact $fact -Cause '応答ヘッダーを受け取った後に、通信が中断されました。JSON の解析は省略しました。' -Next '本文が必要な場合は、上の指摘を確認してから取得し直してください。'
+        $fact = "HTTP $($Result.Code) の応答ヘッダーを受信しましたが、本文は受信できませんでした。"
+        if ($Result.ReceivedBytes) { $fact = "HTTP $($Result.Code) の本文を $($Result.ReceivedBytes.ToString('N0')) バイト受信した時点で通信が中断されました。" }
+        Write-ApiFinding -Level '注意' -Fact $fact -Cause '本文が不完全なため、JSON の解析を省略しました。' -Next '応答ヘッダーの受信までの時間と HTTP 所要時間を比べ、本文の受信にかかった時間を確認してください。'
         return
     }
-    if ($Result.Method -eq 'HEAD' -or $Result.Code -in 204,205,304) { return }
+    if ($Result.Method -eq 'HEAD' -or $Result.Code -in 204,205,304 -or $Result.ExpandFailed) { return }
     $body = $Result.Body.Trim()
     $type = [string]$headers['Content-Type']
     if (!$body) {
@@ -281,7 +341,7 @@ function Get-ApiAnalysis {
         Write-ApiFinding -Level '注意' -Fact 'HTML の応答が返されました。' -Cause 'API ではなく、ログイン画面や、プロキシ・ゲートウェイのエラーページが返った可能性があります。' -Next 'URL と認証の要否を確認してください。本文のタイトルや中継側のアクセスログで、どこが返した応答かを調べられます。'
     }
     if ($json -or $body -match '^[\[{]') {
-        Get-JsonDiagnostic -Body $body -Code $Result.Code -Guess:(!$json -and $type) -ProblemDetails:($type -match '^application/problem\+json(?:\s*;|$)')
+        Get-JsonDiagnostic -Body $body -Code $Result.Code -Guess:(!$json) -MissingType:(!$type) -ProblemDetails:($type -match '^application/problem\+json(?:\s*;|$)')
     }
     if (Test-ApiStackTrace $body) {
         Write-ApiFinding -Level '注意' -Fact '本文に、例外のスタックトレースまたは SQLSTATE らしい記述があります。' -Cause 'サーバー内部の実装情報が、API の利用者に見えている可能性があります。' -Next '共有する前に本文を確認してください。サーバー側では、エラーの詳細を応答に含めない設定を検討してください。'

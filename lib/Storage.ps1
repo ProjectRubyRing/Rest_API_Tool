@@ -25,7 +25,22 @@ function Read-ApiHistory {
         [IO.File]::ReadAllBytes($Path), $null, [Security.Cryptography.DataProtectionScope]::CurrentUser
     )
     $record = ConvertFrom-Json -InputObject ([Text.Encoding]::UTF8.GetString($data)) -ErrorAction Stop
-    if ($record.Version -ne 1) { throw '対応していない履歴形式です。' }
+    # 復号できても形式が異なるファイルは、次回の保存で上書きしない。
+    if ($record.Version -isnot [int] -or $record.Version -ne 1 -or $record.Requests -isnot [array]) {
+        throw [IO.InvalidDataException]::new('対応していない履歴形式です。')
+    }
+    foreach ($item in $record.Requests) {
+        $uri = $null
+        if ($item.Url -isnot [string] -or ![uri]::TryCreate($item.Url, [UriKind]::Absolute, [ref]$uri) -or
+            $uri.Scheme -notin 'http','https' -or $uri.UserInfo -or $uri.Fragment -or
+            $item.Method -cnotin 'GET','POST','PUT','PATCH','DELETE','HEAD','OPTIONS' -or
+            $item.Auth -cnotin 'なし','Basic','Bearer' -or $item.CheckDns -isnot [bool] -or
+            $item.Timeout -notmatch '^[0-9]{1,3}\z' -or [int]$item.Timeout -lt 1 -or [int]$item.Timeout -gt 300 -or
+            $item.Query -isnot [string] -or $item.Headers -isnot [string] -or
+            $item.ContentType -isnot [string] -or $item.Body -isnot [string]) {
+            throw [IO.InvalidDataException]::new('履歴に復元できないリクエストが含まれています。')
+        }
+    }
     $record.Requests
 }
 
@@ -73,6 +88,7 @@ function Update-ApiHistory {
             Body = $Request.Body; Auth = $Request.Auth; Timeout = $Request.Timeout
             CheckDns = $Request.CheckDns
         }
+        if ($previous.Count -and (Test-ApiSameRequest $previous[0] $item)) { return $previous }
         $saved = @($item)
         foreach ($entry in $previous) {
             if ($saved.Count -ge 30) { break }

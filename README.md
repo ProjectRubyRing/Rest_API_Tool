@@ -52,7 +52,7 @@ X-Request-Id: sample-001
 {"name":"東京","active":true}
 ```
 
-- Content-Type は一覧から選択または直接入力できます。ヘッダー欄に記載した場合はそちらを優先します。文字コードは既定で UTF-8 です。別の文字コードは `charset` で指定します。`Windows-31J`、`cp932`、`MS932` は `Shift_JIS` と同じ文字コードとして扱います。
+- Content-Type は一覧から選択または直接入力できます。ヘッダー欄に記載した場合はそちらを優先します。どちらの欄でも、ヘッダーで送れない文字や `charset` の重複は送信前に知らせます。文字コードは既定で UTF-8 です。別の文字コードは `charset` で指定します。`Windows-31J`、`cp932`、`MS932` は `Shift_JIS` と同じ文字コードとして扱います。
 - フォーム形式では `name=value&count=1` など、送信する形式に整えた本文を入力します。ファイル添付用の multipart 組み立て機能はありません。
 - GET と HEAD ではボディと Content-Type ヘッダーを設定できません。受け取りたい形式は Accept で指定します。
 - **認証**では Bearer または Basic を選べます。Bearer ではトークン部分だけを入力します。手動で Authorization を指定する場合や API キーを独自ヘッダーで送る場合は「なし」を選択します。機密情報を送る場合は HTTPS を使用してください。
@@ -64,11 +64,12 @@ X-Request-Id: sample-001
 - TLS 証明書の検証は有効です。自動リダイレクト、アプリによる自動再送、前回の Cookie の自動引き継ぎは行いません。**中止** やタイムアウトの後も、サーバーで処理済みの場合があります。更新系は再送前に反映状況を確認してください。
 - GET と HEAD に限り、応答が 1 バイトもないまま接続が切れると、.NET Framework が同じリクエストを 1 回だけ送り直します。この動作はアプリから止められないため、サーバーのログに 2 件残る場合があります。POST、PUT、PATCH、DELETE、OPTIONS では送り直しません。
 - 4xx・5xx でも応答を取得し、確認した事実、考えられる原因・影響、次に確認することを表示します。認証や権限、レート制限、Retry-After、中継側の失敗、HTML 混入、文字コード、例外情報、JSON 内の部分失敗などを端末内で調べます。Content-Length と、受信した本文のサイズ（圧縮された応答では展開前）の不一致も検出します。診断用の外部サービスにデータを転送しません。
-- HTTP 200 でも `success` が false の項目などを調べます。たとえば `$.results[2].success` は results 配列の 3 件目を指します。JSON の解析は深さ 64 まで、調べる項目（名前の付いた値）は 1,000 個まで、項目からの指摘は 10 件までです。独自仕様により誤検出や見落としがあり得ます。DNS 1 秒、HTTP 3 秒は遅延を調べるための目安です。
-- 保持する本文は gzip・deflate 展開後で最大 2 MiB です。超過時は先頭部分だけを残し、画面・レポートに明記して JSON 判定を省略します。バイナリ形式や、展開に対応していない圧縮データは Base64 で表示します。`Content-Encoding` のとおりに展開できない場合も、ステータスとヘッダーは残し、分析で知らせます。
-- 本文の文字コードは、BOM、`Content-Type` の `charset`、XML 宣言または HTML の `meta` の順に判定し、どれもなければ UTF-8 とします。
+- HTTP 200 でも `success` が false の項目などを調べます。たとえば `$.results[2].success` は results 配列の 3 件目を指します。JSON の解析は深さ 64 まで、調べる項目（名前の付いた値）は 1,000 個まで、項目からの指摘は 10 件までです。大きな配列では、各配列の先頭 10,000 要素と、解析待ちの配列・オブジェクト 1,000 件を目安に探索を打ち切り、その旨を表示します。独自仕様により誤検出や見落としがあり得ます。DNS 1 秒、HTTP 3 秒は遅延を調べるための目安です。
+- 保持する本文は gzip・deflate の展開後で最大 2 MiB です。圧縮によってサイズが増える場合に備え、展開前は 2 MiB に 64 KiB を加えたところまで読み取ります。上限を超えたかを確かめるため、さらに 1 バイトだけ読み取ります。超過時は先頭部分だけを残し、画面・レポートに明記して JSON 判定を省略します。
+- バイナリ形式や、展開に対応していない圧縮データは Base64 で表示します。`Content-Encoding` のとおりに展開できない場合も、ステータスとヘッダーを残します。展開に失敗した場合、通信が途中で止まった場合、受信サイズと Content-Length が一致しない場合は、本文が不完全な可能性があるため JSON の解析を省略します。
+- 本文の文字コードは、BOM、`Content-Type` の `charset`、XML 宣言または HTML の `meta` の順に判定し、どれもなければ UTF-8 とします。指定の文字コードに対応していないときは、実際に表示に使った文字コードを分析に記載します。
 
-診断の参考仕様は [HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110.html)、[HTTP 429](https://www.rfc-editor.org/rfc/rfc6585.html#section-4)、[Bearer のエラー](https://www.rfc-editor.org/rfc/rfc6750.html#section-3.1)、[Problem Details](https://www.rfc-editor.org/rfc/rfc9457.html#section-3.1.2) です。
+診断の参考仕様は [HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110.html)、[HTTP 429](https://www.rfc-editor.org/rfc/rfc6585.html#section-4)、[Retry-After](https://www.rfc-editor.org/rfc/rfc9110.html#section-10.2.3)、[Bearer のエラー](https://www.rfc-editor.org/rfc/rfc6750.html#section-3.1)、[Problem Details](https://www.rfc-editor.org/rfc/rfc9457.html#section-3.1.2)、[JSON](https://www.rfc-editor.org/rfc/rfc8259.html)、[gzip](https://www.rfc-editor.org/rfc/rfc1952.html#section-2.3.1) です。
 
 ## 履歴と再利用
 
@@ -85,14 +86,35 @@ Excel はモノトーン、Meiryo UI の `.xlsx` 形式です。**分析を保�
 
 | シート | 記録内容 |
 | --- | --- |
-| 実行概要 | 実行日時、URL、ステータス、所要時間、本文サイズ、DNS 結果とアドレス |
+| 実行概要 | 実行日時、URL、ステータス、重要・注意の件数、所要時間、本文サイズ、DNS 結果とアドレス |
 | 分析 | 重要度、確認した事実、考えられる原因・影響、次に確認すること |
 | ヘッダー | 送信設定と受信ヘッダー。通信ライブラリが追加した送信項目は含みません |
 | レスポンス | 受信本文を順番に分割した文字列。Excel で使用できない制御文字は置き換えます |
 
-レポートではクエリ値を伏せ、Excel のヘッダー値はメディアタイプ、レート制限、追跡用 ID などの許可項目だけを表示し、ほかは「（非表示）」とします。リクエスト本文は出力しません。
+まず「結果」と「分析結果」を確認してください。HTTP 200 でも、本文の受信が中断したり、一部の処理が失敗したりすることがあります。圧縮された本文を展開した場合は、展開前の受信サイズと、展開後に保持したサイズを分けて記録します。`Retry-After` が日時の場合は、この PC の現地時刻と UTC からの時差を表示します。
+
+レポートではクエリ値を伏せ、Excel のヘッダー値はメディアタイプ、レート制限、追跡用 ID などの許可項目だけを表示し、ほかは「（非表示）」とします。レート制限のヘッダーは `RateLimit-Limit`、`RateLimit-Remaining`、`RateLimit-Reset` と、それぞれの先頭に `X-` を付けたものに限ります。リクエスト本文は出力しません。
 
 **Excel のレスポンス本文は既定でマスクされません。** 認証情報や個人情報を含む場合は **Excel に本文を含める** をオフにしてください。レポート自体は暗号化されません。共有前に URL のパス、ホスト名、IP アドレス、追跡用 ID も確認してください。
+
+## ファイル構成と処理の流れ
+
+| ファイル | 役割 |
+| --- | --- |
+| `RestApiTool.bat` | Windows PowerShell 5.1 を STA モードで起動します。 |
+| `RestApiTool.xaml`、`RestApiTool.ps1` | WPF 画面を構築します。送信・DNS 確認・保存は別の PowerShell 実行環境で処理し、完了後に画面を更新します。 |
+| `lib/Api.ps1` | 入力検証、リクエストの組み立て、名前解決、HTTP 送受信、展開、文字コードの判定を行い、分析結果をまとめます。 |
+| `lib/Analysis.ps1`、`lib/ErrorText.ps1` | DNS・通信結果、HTTP ステータス、ヘッダー、本文を調べ、確認した事実と次に確認することを日本語で示します。 |
+| `lib/Storage.ps1` | 履歴の復号・形式確認・重複排除・暗号化を行います。履歴やレポートは保存先と同じフォルダーで一時ファイルを完成させてから置き換えます。 |
+| `lib/Report.ps1`、`lib/ReportTemplate.xlsx` | 画面とテキストの分析文を整え、Excel ではひな型の 4 シートに結果を書き込みます。 |
+| `lib/restore_ReportTemplate.ps1`、`lib/ReportTemplate.xlsx.base64` | ひな型の復元に使います。通常の起動・出力では使いません。 |
+| `tests/Test-RestApiTool.ps1`、`tests/Loopback.ps1` | テスト本体と、さまざまな応答を返すローカル HTTP サーバーです。 |
+
+ひな型を紛失した場合は、このフォルダーで次のコマンドを実行すると、同梱の Base64 から `lib\ReportTemplate.xlsx` を復元できます。ブックの主要な XML と各シートのひな型行を確認してから、既存のファイルを置き換えます。
+
+```powershell
+powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File .\lib\restore_ReportTemplate.ps1
+```
 
 ## テスト
 

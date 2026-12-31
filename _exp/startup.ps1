@@ -4,6 +4,7 @@ $w=[Diagnostics.Stopwatch]::StartNew()
 $a=$w.ElapsedMilliseconds
 $win=Get-ApiWindow (Join-Path $Tmp 'none.dat')
 $b=$w.ElapsedMilliseconds
+$win.Add_Loaded({ $this.Tag.T0=$w.ElapsedMilliseconds })
 $win.Add_ContentRendered({ $this.Tag.T=$w.ElapsedMilliseconds; $this.Close() })
 $null=$win.ShowDialog()
-"load=$a window=$b rendered=$($win.Tag.T) since-process-start=$([int]((Get-Date)-(Get-Process -Id $PID).StartTime).TotalMilliseconds)"
+"$a $b $($win.Tag.T0) $($win.Tag.T)"

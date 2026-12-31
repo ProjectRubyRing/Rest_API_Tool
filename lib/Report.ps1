@@ -1,7 +1,6 @@
 ﻿#requires -Version 5.1
-Add-Type -AssemblyName System.IO.Compression, System.IO.Compression.FileSystem
 . (Join-Path $PSScriptRoot 'Storage.ps1')
-. (Join-Path $PSScriptRoot 'Analysis.ps1')
+. (Join-Path $PSScriptRoot 'ErrorText.ps1')
 
 function Get-ReportUrl {
     param([uri]$Uri)
@@ -214,6 +213,8 @@ function Export-ApiReport {
     if ([IO.Path]::GetExtension($Path) -ne '.xlsx') { throw '保存先には .xlsx または .txt を指定してください。' }
     $template = Join-Path $PSScriptRoot 'ReportTemplate.xlsx'
     if ([IO.Path]::GetFullPath($Path) -eq $template) { throw 'ひな型とは別のファイルに保存してください。' }
+    # 起動を遅らせないよう、出力するときに初めて読み込む。
+    Add-Type -AssemblyName System.IO.Compression
     $stream = [IO.MemoryStream]::new()
     try {
         $bytes = [IO.File]::ReadAllBytes($template)

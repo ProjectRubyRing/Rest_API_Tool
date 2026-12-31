@@ -8,10 +8,9 @@ jobs:
       matrix:
         include:
           - { part: new, cmd: '.\tests\Test-RestApiTool.ps1', cmd2: '' }
-          - { part: old, cmd: '.\_exp\oldtest.ps1', cmd2: '' }
+          - { part: start1, cmd: '.\_exp\exp8.ps1', cmd2: '' }
+          - { part: start2, cmd: '.\_exp\exp8.ps1', cmd2: '' }
           - { part: sample, cmd: '.\_exp\sample.ps1 -Root . -Tag new', cmd2: '' }
-          - { part: perf1, cmd: '.\_exp\exp2.ps1 -Root .\_old', cmd2: '.\_exp\exp2.ps1 -Root .' }
-          - { part: perf2, cmd: '.\_exp\exp2.ps1 -Root .', cmd2: '.\_exp\exp2.ps1 -Root .\_old' }
     name: ${{ matrix.part }}
     runs-on: windows-latest
     timeout-minutes: 15

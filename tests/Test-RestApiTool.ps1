@@ -3,6 +3,7 @@ $ErrorActionPreference = 'Stop'
 $base = Split-Path $PSScriptRoot -Parent
 . (Join-Path $base 'RestApiTool.ps1')
 . (Join-Path $base 'lib\Api.ps1')
+Add-Type -AssemblyName System.IO.Compression, System.IO.Compression.FileSystem
 
 $count = 0
 function Assert-ApiTest {

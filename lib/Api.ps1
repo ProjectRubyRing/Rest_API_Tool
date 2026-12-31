@@ -1,5 +1,5 @@
 ﻿#requires -Version 5.1
-Add-Type -AssemblyName System.Net.Http, System.Web.Extensions
+Add-Type -AssemblyName System.Net.Http
 . (Join-Path $PSScriptRoot 'Analysis.ps1')
 
 function Get-ApiEncoding {

@@ -1,29 +1,10 @@
 ﻿#requires -Version 5.1
-# JSON の解析に使う System.Web.Extensions は、起動を遅らせないよう Api.ps1 で読み込む。
+Add-Type -AssemblyName System.Web.Extensions
+. (Join-Path $PSScriptRoot 'ErrorText.ps1')
 
 function Write-ApiFinding {
     param($Level, $Fact, $Cause, $Next)
     [pscustomobject]@{ Level = $Level; Fact = $Fact; Cause = $Cause; Next = $Next }
-}
-
-function Format-ApiError {
-    param([string]$Code)
-    # 画面・レポートでは日本語で示し、調査に使えるよう元のコードも残す。
-    if ($Code -eq 'Canceled') { return '中止' }
-    if ($Code -eq 'Timeout') { return 'タイムアウト' }
-    if ($Code -eq 'TLS') { return 'TLS 接続の失敗' }
-    if ($Code -in 'タイムアウト','アドレスなし') { return $Code }
-    $label = switch -Regex ($Code) {
-        'TimedOut' { '接続のタイムアウト'; break }
-        'TLS|TrustFailure|SecureChannel' { 'TLS 接続の失敗'; break }
-        'HostNotFound|NoData|NameResolution' { 'ホスト名が見つからない'; break }
-        'TryAgain' { 'DNS サーバーが応答しない'; break }
-        'Refused' { '接続の拒否'; break }
-        'ConnectFailure|Unreachable' { '接続できない'; break }
-        'Reset|Aborted|Closed|KeepAlive|ReceiveFailure|SendFailure|IOException' { '通信の切断'; break }
-        default { '通信エラー' }
-    }
-    "${label}: $Code"
 }
 
 function Get-HttpFinding {

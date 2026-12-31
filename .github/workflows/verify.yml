@@ -3,7 +3,7 @@ on: { push: { branches: ['verify/rest-api-review'] } }
 permissions: { contents: read }
 jobs:
   exp:
-    strategy: { fail-fast: false, matrix: { part: [base, exp1, exp2] } }
+    strategy: { fail-fast: false, matrix: { part: [exp3, exp4] } }
     runs-on: windows-latest
     timeout-minutes: 20
     steps:

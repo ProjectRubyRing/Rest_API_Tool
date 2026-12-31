@@ -64,7 +64,7 @@ function Show-ApiResult {
     $dns = $Result.Dns
     $details = @("対象ホスト　$($dns.Name)", "確認結果　$($dns.State)")
     if ($null -ne $dns.Ms) { $details += "所要時間　$($dns.Ms) ms" }
-    if ($dns.Error) { $details += "エラー　$($dns.Error)" }
+    if ($dns.Error) { $details += "エラー　$(Format-ApiError $dns.Error)" }
     foreach ($address in $dns.Addresses) {
         if ($address.Contains(':')) { $details += "IPv6　$address" }
         else { $details += "IPv4　$address" }
@@ -75,6 +75,9 @@ function Show-ApiResult {
     $Ui.ResponseHeaders.Text = ($Result.ResponseHeaders.GetEnumerator() | ForEach-Object {
         "$($_.Key): $($_.Value)"
     }) -join "`r`n"
+    # 表示の途中でスクロールバーが現れると、全文の折り返しがやり直しになり画面が固まる。
+    $Ui.Response.VerticalScrollBarVisibility = 'Auto'
+    if ($Result.Body.Length -gt 20000) { $Ui.Response.VerticalScrollBarVisibility = 'Visible' }
     $Ui.Response.Text = $Result.Body
     if ($Result.Body) { $Ui.Empty.Visibility = 'Collapsed' }
     else {
@@ -94,7 +97,10 @@ function Show-ApiResult {
     }
     if ($Result.Error -or $dns.State -in '失敗','中止') {
         $Ui.ResultTabs.SelectedIndex = 2
-        if ($Result.Error) { $Ui.Metrics.Text = "$($Result.Error)    $($Result.HttpMs) ms" }
+        if ($Result.Error) {
+            $Ui.Metrics.Text = Format-ApiError $Result.Error
+            if ($null -ne $Result.HttpMs) { $Ui.Metrics.Text += "     $($Result.HttpMs) ms" }
+        }
         if (!$Result.Sent) { $status += '　HTTP 未送信' }
     }
     foreach ($name in 'Response','ResponseHeaders','Analysis','Dns') { $Ui[$name].ScrollToHome() }
@@ -118,6 +124,38 @@ function Show-ApiActivity {
     }
 }
 
+function Start-ApiRunspace {
+    param($Ui)
+    # 部品の読み込みは一度だけ済ませ、2 回目以降の送信や出力では使い回す。
+    if ($Ui.Runspace) { return }
+    $Ui.Runspace = [RunspaceFactory]::CreateRunspace()
+    $Ui.Runspace.Open()
+    $Ui.Loader = [PowerShell]::Create()
+    $Ui.Loader.Runspace = $Ui.Runspace
+    $null = $Ui.Loader.AddScript({
+        param($Lib)
+        $ErrorActionPreference = 'Stop'
+        . (Join-Path $Lib 'Api.ps1')
+        . (Join-Path $Lib 'Report.ps1')
+    }).AddArgument($Ui.Lib)
+    $Ui.Loading = $Ui.Loader.BeginInvoke()
+}
+
+function Complete-ApiRunspace {
+    param($Ui)
+    Start-ApiRunspace $Ui
+    if (!$Ui.Loader) { return }
+    try { $null = $Ui.Loader.EndInvoke($Ui.Loading) }
+    catch {
+        $Ui.Runspace.Dispose()
+        $Ui.Runspace = $null
+        throw
+    } finally {
+        $Ui.Loader.Dispose()
+        $Ui.Loader = $Ui.Loading = $null
+    }
+}
+
 function Invoke-ApiWork {
     param($Ui, [ValidateSet('Send','Dns','Export')]$Action, [string]$Path)
     if ($Ui.Worker) { return }
@@ -138,28 +176,27 @@ function Invoke-ApiWork {
     $Ui.CancelSource = [Threading.CancellationTokenSource]::new()
     $Ui.Worker = [PowerShell]::Create()
     try {
+        Complete-ApiRunspace $Ui
+        $Ui.Worker.Runspace = $Ui.Runspace
         # ブロックは固定し、URL や本文を含む全入力を引数として渡す。
         $null = $Ui.Worker.AddScript({
-            param($Lib, $Mode, $Data, $Token, $Remember, $HistoryPath, $OutputPath, $IncludeBody)
-            $ErrorActionPreference = 'Stop'
+            param($Mode, $Data, $Token, $Remember, $HistoryPath, $OutputPath, $IncludeBody)
             if ($Mode -eq 'Export') {
-                . (Join-Path $Lib 'Report.ps1')
                 Export-ApiReport $Data $OutputPath -IncludeBody:$IncludeBody
                 return
             }
-            . (Join-Path $Lib 'Api.ps1')
             $result = Invoke-ApiCheck $Data -DnsOnly:($Mode -eq 'Dns') -Token $Token
             $operation = [pscustomobject]@{ Result = $result; Saved = $null; Warning = '' }
             if ($Remember -and $result.Sent) {
-                try {
-                    . (Join-Path $Lib 'Storage.ps1')
-                    $operation.Saved = @(Update-ApiHistory $HistoryPath $Data)
+                try { $operation.Saved = @(Update-ApiHistory $HistoryPath $Data) }
+                catch [Security.Cryptography.CryptographicException] {
+                    $operation.Warning = '履歴を読み取れないため、今回の内容は保存していません。「履歴を消去」を押すと、次回から保存できます。'
                 } catch {
                     $operation.Warning = '履歴を保存できません。ファイルの権限・使用状況を確認してください。'
                 }
             }
             $operation
-        }).AddArgument($Ui.Lib).AddArgument($Action).AddArgument($inputData).AddArgument(
+        }, $true).AddArgument($Action).AddArgument($inputData).AddArgument(
             $Ui.CancelSource.Token).AddArgument($Ui.Remember.IsChecked).AddArgument(
             $Ui.HistoryPath).AddArgument($Path).AddArgument($Ui.IncludeBody.IsChecked)
         $Ui.Pending = $Ui.Worker.BeginInvoke()
@@ -185,8 +222,8 @@ function Complete-ApiWork {
     if (!$Ui.Pending.IsCompleted) { return }
     $Ui.Timer.Stop()
     try {
+        # HadErrors は処理済みの例外でも true になる。失敗は EndInvoke の例外だけで判断する。
         $out = $Ui.Worker.EndInvoke($Ui.Pending)
-        if ($Ui.Worker.HadErrors) { throw $Ui.Worker.Streams.Error[0] }
         if ($Ui.Action -eq 'Export') {
             $Ui.Status.Text = "保存しました　$($Ui.Path)"
         } else {
@@ -198,7 +235,9 @@ function Complete-ApiWork {
     } catch {
         $cause = $_.Exception.GetBaseException()
         if ($Ui.Action -eq 'Export') {
-            $Ui.Status.Text = "保存できませんでした（$($cause.GetType().Name)）。保存先の権限、使用中のファイルやひな型を確認してください。"
+            $Ui.Status.Text = "保存できませんでした（$($cause.GetType().Name)）。保存先の権限や、同じ名前のファイルを Excel で開いていないかを確認してください。"
+            # 終了の操作中に失敗した場合は、保存できたと思い込まないよう画面を残す。
+            $Ui.Closing = $false
         } else {
             Show-ApiResult $Ui $null
             $failure = "実行できませんでした（$($cause.GetType().Name)）。URL・入力内容・通信環境を確認してください。"
@@ -299,7 +338,7 @@ function Get-ApiWindow {
     $ui.SaveText.Add_Click({ Show-ApiSaveDialog ([Windows.Window]::GetWindow($this).Tag) txt })
     $ui.SaveExcel.Add_Click({ Show-ApiSaveDialog ([Windows.Window]::GetWindow($this).Tag) xlsx })
     $ui.Timer.Tag = $ui
-    $ui.Timer.Interval = [timespan]::FromMilliseconds(100)
+    $ui.Timer.Interval = [timespan]::FromMilliseconds(20)
     $ui.Timer.Add_Tick({ Complete-ApiWork $this.Tag })
     $window.Add_Closing({
         param($sourceWindow, $closingArgs)
@@ -311,6 +350,9 @@ function Get-ApiWindow {
             $app.Status.Text = '処理の終了を待っています…'
         }
     })
+    # 画面を表示した後に部品を読み込み、起動も最初の送信も待たせない。
+    $window.Add_ContentRendered({ Start-ApiRunspace $this.Tag })
+    $window.Add_Closed({ if ($this.Tag.Runspace) { $this.Tag.Runspace.Dispose() } })
     return $window
 }
 

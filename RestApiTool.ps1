@@ -31,6 +31,8 @@ function Show-ApiInput {
     $Ui.Method.SelectedItem = $Item.Method
     $Ui.Auth.SelectedItem = $Item.Auth
     $Ui.CheckDns.IsChecked = $Item.CheckDns
+    # 証明書の検証方法は履歴から復元しない。
+    $Ui.RevocationMode.SelectedValue = 'Default'
     foreach ($name in 'Url','Query','Headers','ContentType','Body','Timeout') { $Ui[$name].Text = $Item.$name }
     $Ui.RequestTabs.SelectedIndex = 0
     if ($Item.Auth -ne 'なし') { $Ui.RequestTabs.SelectedIndex = 3 }
@@ -44,6 +46,7 @@ function Get-ApiInput {
         ContentType = $Ui.ContentType.Text; Auth = $Ui.Auth.SelectedItem
         User = $Ui.User.Text; Secret = $Ui.Secret.Password
         Timeout = $Ui.Timeout.Text.Trim(); CheckDns = $Ui.CheckDns.IsChecked
+        RevocationMode = $Ui.RevocationMode.SelectedValue
     }
 }
 
@@ -288,6 +291,10 @@ function Get-ApiWindow {
     }
     $ui.Method.ItemsSource = [string[]]@('GET','POST','PUT','PATCH','DELETE','HEAD','OPTIONS')
     $ui.Auth.ItemsSource = [string[]]@('なし','Bearer','Basic')
+    $ui.Url.Add_TextChanged({
+        $app = [Windows.Window]::GetWindow($this).Tag
+        $app.RevocationMode.IsEnabled = $this.Text.TrimStart() -match '^https://'
+    })
     $ui.ContentType.ItemsSource = [string[]]@('application/json','application/x-www-form-urlencoded','text/plain','application/xml','application/merge-patch+json','application/json-patch+json')
     $ui.Auth.Add_SelectionChanged({
         $app = [Windows.Window]::GetWindow($this).Tag

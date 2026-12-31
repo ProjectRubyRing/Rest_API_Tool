@@ -275,6 +275,14 @@
         <DockPanel Grid.Row="1" Grid.ColumnSpan="2" Name="Options" Margin="0,11,0,0" LastChildFill="False">
           <CheckBox Name="CheckDns" Content="送信前に DNS 確認" IsChecked="True" ToolTip="名前解決に失敗した場合は送信を中止します。"/>
           <CheckBox Name="Remember" Content="履歴に保存" IsChecked="True" Margin="25,0,0,0" ToolTip="クエリやボディを含む直近 30 件を、このユーザー用に暗号化して保存します。"/>
+          <TextBlock Text="HTTPS 失効確認" VerticalAlignment="Center" Foreground="#555555" Margin="25,0,8,0"/>
+          <ComboBox Name="RevocationMode" Width="155" IsEnabled="False" SelectedValuePath="Tag" SelectedIndex="0"
+                    AutomationProperties.Name="HTTPS 証明書の失効確認"
+                    ToolTip="ベストエフォートは curl の --ssl-revoke-best-effort 相当です。失効状況を確認できない場合に限り、警告を残して続行します。">
+            <ComboBoxItem Tag="Default" Content="既定（.NET）" ToolTip=".NET の設定を引き継ぎます。失効確認が無効な環境もあります。"/>
+            <ComboBoxItem Tag="Strict" Content="必須" ToolTip="失効状況を確認できない場合は接続を拒否します。"/>
+            <ComboBoxItem Tag="BestEffort" Content="ベストエフォート" ToolTip="失効情報を取得できない場合でも接続します。失効済みや期限切れなどは拒否します。"/>
+          </ComboBox>
           <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
             <TextBlock Text="タイムアウト" VerticalAlignment="Center" Foreground="#555555"/>
             <TextBox Name="Timeout" Text="30" Width="49" Padding="5,3" Margin="8,0,7,0" TextAlignment="Center" MaxLength="3" AutomationProperties.Name="タイムアウト秒数"/>

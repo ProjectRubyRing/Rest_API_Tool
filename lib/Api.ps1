@@ -377,12 +377,32 @@ function Get-ApiErrorCode {
     return $code
 }
 
+function Set-ApiTlsPolicy {
+    param([Net.Http.HttpClientHandler]$Handler, [ValidateSet('Default','Strict','BestEffort')][string]$Mode)
+
+    # TLS のコールバックは PowerShell の実行環境がないスレッドでも動く必要がある。
+    if (!('RestApiTool.TlsPolicy' -as [type])) {
+        Add-Type -LiteralPath (Join-Path $PSScriptRoot 'TlsPolicy.cs') -ReferencedAssemblies System.Net.Http.dll -ErrorAction Stop
+    }
+    # 既定では .NET の設定を引き継ぐ。ベストエフォートでも失効確認自体は実施する。
+    if ($Mode -ne 'Default') { $Handler.CheckCertificateRevocationList = $true }
+    [RestApiTool.TlsPolicy]::new($Handler, $Mode -eq 'BestEffort')
+}
+
 function Invoke-ApiHttp {
     param($Message, $Result, [int]$Timeout, [Threading.CancellationToken]$Token)
 
     $handler = [Net.Http.HttpClientHandler]::new()
     $handler.AllowAutoRedirect = $false
     $handler.UseCookies = $false
+    $tls = $null
+    if ($Message.RequestUri.Scheme -eq 'https') {
+        try { $tls = Set-ApiTlsPolicy $handler $Result.RevocationMode }
+        catch {
+            $handler.Dispose()
+            throw [IO.InvalidDataException]::new("HTTPS の証明書検証を準備できませんでした（$($_.Exception.GetBaseException().GetType().Name)）。lib\TlsPolicy.cs と .NET Framework の実行環境を確認してください。")
+        }
+    }
     $client = [Net.Http.HttpClient]::new($handler)
     $client.Timeout = [Threading.Timeout]::InfiniteTimeSpan
     $source = [Threading.CancellationTokenSource]::CreateLinkedTokenSource($Token, [Threading.CancellationToken]::None)
@@ -432,9 +452,21 @@ function Invoke-ApiHttp {
         } catch {
             if ($Token.IsCancellationRequested) { $Result.Error = 'Canceled' }
             elseif ($source.IsCancellationRequested) { $Result.Error = 'Timeout' }
-            else { $Result.Error = Get-ApiErrorCode $_.Exception }
+            else {
+                $Result.Error = Get-ApiErrorCode $_.Exception
+                if ($tls -and !$response) {
+                    # 例外メッセージには URL などが含まれるため、Windows のコードだけを記録する。
+                    for ($cause = $_.Exception; $cause; $cause = $cause.InnerException) {
+                        if ($cause -is [ComponentModel.Win32Exception] -and $cause -isnot [Net.Sockets.SocketException]) {
+                            $Result.WindowsError = '0x{0:X8}' -f $cause.NativeErrorCode
+                            break
+                        }
+                    }
+                }
+            }
         }
         $Result.HttpMs = $clock.ElapsedMilliseconds
+        if ($tls) { $Result.Tls = $tls.Result }
         if ($null -ne $response) {
             try {
                 Convert-ApiResponse -Result $Result -Bytes $data.ToArray() -Media $media -ContentEncoding $coding `
@@ -456,16 +488,25 @@ function Invoke-ApiCheck {
         throw [IO.InvalidDataException]::new('タイムアウトには 1 ～ 300 秒の整数を指定してください。')
     }
     $message = $null
+    $mode = $null
     if ($DnsOnly) {
         $uri = Get-ApiUri $Request.Url
     } else {
         $uri = Get-ApiUri $Request.Url $Request.Query
+        if ($uri.Scheme -eq 'https') {
+            $mode = $Request.RevocationMode
+            if ($null -eq $mode) { $mode = 'Default' }
+            if ($mode -isnot [string] -or $mode -cnotin 'Default','Strict','BestEffort') {
+                throw [IO.InvalidDataException]::new('HTTPS の失効確認方法を一覧から選択してください。')
+            }
+        }
         $message = ConvertTo-ApiMessage $Request $uri
     }
     try {
         $result = [pscustomobject]@{
             Started = [datetime]::Now; Uri = $uri; Method = $Request.Method; Timeout = [int]$Request.Timeout
             DnsOnly = $DnsOnly.IsPresent; Dns = $null; Sent = $false; Error = ''
+            RevocationMode = $mode; Tls = $null; WindowsError = ''
             RequestHeaders = [ordered]@{}; ResponseHeaders = [ordered]@{}
             Code = $null; HttpMs = $null; HeaderMs = $null
             Bytes = $null; ReceivedBytes = $null; Expanded = ''; ExpandFailed = ''

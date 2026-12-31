@@ -49,6 +49,14 @@ function Get-ReportSummary {
         $codeNote = ''
         if (!$Result.Code) { $codeNote = 'サーバーから応答を受け取っていません。' }
         ,@('HTTP ステータス', $Result.Code, $codeNote)
+        if ($Result.RevocationMode) {
+            $mode = switch ($Result.RevocationMode) {
+                'Default' { '既定（.NET）' }
+                'Strict' { '必須' }
+                'BestEffort' { 'ベストエフォート' }
+            }
+            ,@('HTTPS 失効確認の設定', $mode, '送信時に選択した設定です。')
+        }
         ,@('HTTP 所要時間 (ms)', $Result.HttpMs, '送信の開始から、本文を受信し終えるか中断するまで。事前の DNS 確認は含みません。')
         ,@('応答ヘッダー受信まで (ms)', $Result.HeaderMs, '送信を開始してから応答ヘッダーを受け取るまでの時間です。')
         ,@('タイムアウト設定 (秒)', $Result.Timeout, 'HTTP 通信全体の制限時間')

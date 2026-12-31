@@ -39,6 +39,35 @@ function Get-TestRequest {
     }
 }
 
+function Get-TestTlsValidation {
+    param([string[]]$Flags, [string]$Errors = 'RemoteCertificateChainErrors', [string]$Mode = 'BestEffort')
+    $statuses = foreach ($flag in $Flags) {
+        $status = [Security.Cryptography.X509Certificates.X509ChainStatus]::new()
+        $status.Status = $flag
+        $status
+    }
+    $handler = [Net.Http.HttpClientHandler]::new()
+    try {
+        $policy = Set-ApiTlsPolicy $handler $Mode
+        $null = $policy.Validate($Errors, @($statuses))
+        $policy.Result
+    } finally { $handler.Dispose() }
+}
+
+function Invoke-TestTlsCheck {
+    param($Request, $Validation, [string]$Failure, [string]$WindowsError)
+    # 接続先に送信せず、失効確認後の切断や HTTP 成功を再現する。
+    function Invoke-ApiHttp {
+        param($Message, $Result, $Timeout, $Token)
+        $Result.Sent = $true
+        $Result.Tls = $Validation
+        $Result.Error = $Failure
+        $Result.WindowsError = $WindowsError
+        if (!$Failure) { $Result.Code = 204; $Result.Bytes = $Result.ReceivedBytes = 0 }
+    }
+    Invoke-ApiCheck $Request
+}
+
 function Get-TestSheet {
     param($FilePath, $Part)
     $archive = [IO.Compression.ZipFile]::OpenRead($FilePath)
@@ -136,6 +165,91 @@ try {
     Assert-InvalidInput { ConvertTo-ApiMessage $request $request.Url } 'ボディ欄から直接指定した Content-Type の文字も検査'
     $request.ContentType = 'text/plain; charset=utf-8; charset=shift_jis'
     Assert-InvalidInput { ConvertTo-ApiMessage $request $request.Url } 'charset の二重指定を拒否'
+
+    # 証明書ストアを変更せず、.NET が通知する状態の組み合わせを検証する。
+    $globalCallback = [Net.ServicePointManager]::ServerCertificateValidationCallback
+    $globalRevocation = [Net.ServicePointManager]::CheckCertificateRevocationList
+    foreach ($mode in 'Default','Strict','BestEffort') {
+        $handler = [Net.Http.HttpClientHandler]::new()
+        try {
+            $original = $handler.CheckCertificateRevocationList
+            $policy = Set-ApiTlsPolicy $handler $mode
+            Assert-ApiTest ($handler.CheckCertificateRevocationList -eq ($original -or $mode -ne 'Default')) "HTTPS 失効確認の設定 $mode"
+            $accepted = $handler.ServerCertificateCustomValidationCallback.Invoke($null, $null, $null, 'RemoteCertificateNotAvailable')
+            Assert-ApiTest (!$accepted -and !$policy.Result.Accepted) "証明書がない接続を拒否 $mode"
+        } finally { $handler.Dispose() }
+    }
+    Assert-ApiTest ([Net.ServicePointManager]::ServerCertificateValidationCallback -eq $globalCallback -and
+        [Net.ServicePointManager]::CheckCertificateRevocationList -eq $globalRevocation) 'TLS 設定が他の通信に影響しない'
+    Assert-ApiTest ((Get-TestTlsValidation -Errors None).Accepted -and (Get-TestTlsValidation -Errors None -Mode Strict).Accepted) '正常な証明書を許可'
+    foreach ($flag in 'OfflineRevocation','RevocationStatusUnknown','RevocationStatusUnknown, OfflineRevocation') {
+        Assert-ApiTest ((Get-TestTlsValidation $flag).Accepted -and !(Get-TestTlsValidation $flag -Mode Strict).Accepted -and
+            !(Get-TestTlsValidation $flag -Mode Default).Accepted) "失効状況不明だけならベストエフォートでのみ許可 $flag"
+    }
+    foreach ($flag in 'Revoked','UntrustedRoot','PartialChain','NotTimeValid','NotValidForUsage','NotSignatureValid','Revoked, OfflineRevocation') {
+        Assert-ApiTest (!(Get-TestTlsValidation @('RevocationStatusUnknown',$flag)).Accepted) "失効状況不明にほかのエラーが伴えば拒否 $flag"
+    }
+    Assert-ApiTest (!(Get-TestTlsValidation 'OfflineRevocation' 'RemoteCertificateChainErrors, RemoteCertificateNameMismatch').Accepted) 'ホスト名不一致があれば拒否'
+    Assert-ApiTest (!(Get-TestTlsValidation).Accepted -and !(Get-TestTlsValidation NoError).Accepted) '原因が不明な証明書チェーンエラーは拒否'
+    Assert-ApiCase '同じリクエストの再接続で失効確認の警告を消さず、新たな証明書エラーも拒否する' {
+        $handler = [Net.Http.HttpClientHandler]::new()
+        try {
+            $policy = Set-ApiTlsPolicy $handler BestEffort
+            $status = [Security.Cryptography.X509Certificates.X509ChainStatus]::new()
+            $status.Status = 'OfflineRevocation'
+            $policy.Validate('RemoteCertificateChainErrors', @($status)) -and
+                $policy.Validate('None', @()) -and $policy.Result.RevocationUnknownOnly -and
+                !$policy.Validate('RemoteCertificateNameMismatch', @()) -and !$policy.Result.Accepted
+        } finally { $handler.Dispose() }
+    }
+    Assert-ApiCase '別スレッドで期限切れの自己署名証明書を拒否し、複数の原因を保持' {
+        $handler = [Net.Http.HttpClientHandler]::new()
+        $key = [Security.Cryptography.RSA]::Create(2048)
+        $chain = [Security.Cryptography.X509Certificates.X509Chain]::new()
+        $cert = $null
+        try {
+            $issuer = [Security.Cryptography.X509Certificates.CertificateRequest]::new('CN=localhost', $key,
+                [Security.Cryptography.HashAlgorithmName]::SHA256, [Security.Cryptography.RSASignaturePadding]::Pkcs1)
+            $cert = $issuer.CreateSelfSigned([DateTimeOffset]::Now.AddHours(-2), [DateTimeOffset]::Now.AddHours(-1))
+            $null = $chain.Build($cert)
+            $policy = Set-ApiTlsPolicy $handler BestEffort
+            $validate = $handler.ServerCertificateCustomValidationCallback
+            $pending = $validate.BeginInvoke($null, $cert, $chain, 'RemoteCertificateChainErrors', $null, $null)
+            !$validate.EndInvoke($pending) -and $policy.Result.ChainStatus.HasFlag([Security.Cryptography.X509Certificates.X509ChainStatusFlags]::UntrustedRoot) -and
+                $policy.Result.ChainStatus.HasFlag([Security.Cryptography.X509Certificates.X509ChainStatusFlags]::NotTimeValid)
+        } finally {
+            $handler.Dispose()
+            $chain.Dispose()
+            if ($cert) { $cert.Dispose() }
+            $key.Dispose()
+        }
+    }
+
+    $request = Get-TestRequest ok
+    $request.Url = $request.Url.Replace('http:', 'https:')
+    $result = Invoke-TestTlsCheck $request $null 'ConnectionClosed'
+    $text = Format-ApiReport $result
+    Assert-ApiTest ($result.RevocationMode -eq 'Default' -and $text.Contains('ConnectionClosed') -and $text.Contains('失効確認が原因かは分かりません')) '従来の入力でも接続の切断を失効確認の失敗と断定しない'
+    $result = Invoke-TestTlsCheck $request $null 'ReceiveFailure' '0x80092013'
+    Assert-ApiTest ((Format-ApiAnalysis $result).Contains('0x80092013') -and $result.Findings.Cause.Contains('失効状況')) 'Windows が返した失効確認失敗のコードを残す'
+    $request | Add-Member -NotePropertyName RevocationMode -NotePropertyValue 'invalid'
+    Assert-InvalidInput { Invoke-TestTlsCheck $request } '未知の失効確認設定を拒否'
+    $request.RevocationMode = 'Strict'
+    $result = Invoke-TestTlsCheck $request (Get-TestTlsValidation OfflineRevocation -Mode Strict) 'TrustFailure'
+    Assert-ApiTest ($result.Findings[0].Level -eq '重要' -and $result.Findings[0].Next.Contains('CRL') -and $result.Findings[0].Next.Contains('ベストエフォート')) '必須で失効確認に失敗した場合の対処を案内'
+    $request.RevocationMode = 'BestEffort'
+    $result = Invoke-TestTlsCheck $request (Get-TestTlsValidation @('Revoked','RevocationStatusUnknown')) 'TLS'
+    Assert-ApiTest ($result.Findings[0].Cause.Contains('失効済み') -and !(Format-ApiAnalysis $result).Contains('続行')) '失効済みの証明書には続行を勧めない'
+    $result = Invoke-TestTlsCheck $request (Get-TestTlsValidation -Errors None) 'ConnectionClosed'
+    Assert-ApiTest ($result.Findings.Count -eq 1 -and $result.Findings[0].Cause.Contains('証明書は受け入れられています')) '証明書の受け入れ後に切断された場合を区別'
+    $result = Invoke-TestTlsCheck $request (Get-TestTlsValidation RevocationStatusUnknown)
+    Export-ApiReport $result $book
+    $text = Format-ApiReport $result
+    Assert-ApiTest ($result.Findings[0].Level -eq '注意' -and $text.Contains('HTTP 204') -and $text.Contains('RevocationStatusUnknown') -and
+        (Get-TestSheet $book 'worksheets/sheet1').InnerText.Contains('ベストエフォート') -and
+        (Get-TestSheet $book 'worksheets/sheet2').InnerText.Contains('失効状況')) '確認不能で続行した場合は成功時もテキストと Excel に警告'
+    $result = Invoke-ApiCheck $request -DnsOnly
+    Assert-ApiTest (!$result.RevocationMode -and !$result.Sent -and !$requests.Count) 'DNS 単独確認には HTTPS の設定を適用しない'
 
     $request = Get-TestRequest 'ok?existing=1'
     $request.Url = $request.Url.Replace('127.0.0.1','localhost')
@@ -463,11 +577,18 @@ try {
     $window.ShowInTaskbar = $window.ShowActivated = $false
     $window.Show()
     $app = $window.Tag
+    Assert-ApiTest (!$app.RevocationMode.IsEnabled -and $app.RevocationMode.SelectedValue -eq 'Default') 'HTTPS 失効確認の初期値'
+    $app.Url.Text = $endpoint.Replace('http:', 'https:')
+    $app.RevocationMode.SelectedValue = 'BestEffort'
+    Assert-ApiTest ($app.RevocationMode.IsEnabled -and (Get-ApiInput $app).RevocationMode -ceq 'BestEffort') '画面から HTTPS のベストエフォートを選択'
+    Invoke-UiButton $app.Reset
+    Assert-ApiTest ($app.RevocationMode.SelectedValue -eq 'Default') '入力クリア時に HTTPS の既定へ戻す'
     $app.Url.Text = 'invalid'
     Invoke-UiButton $app.Send
     Wait-ApiUi $app
     Assert-ApiTest ($app.Analysis.Text.Contains('https://') -and !$app.SaveExcel.IsEnabled) '画面の入力エラー表示'
     $app.Url.Text = "$endpoint/error"
+    Assert-ApiTest (!$app.RevocationMode.IsEnabled) 'HTTP では失効確認の設定欄を無効化'
     $app.Query.Text = 'keyword=テスト'
     $app.Method.SelectedItem = 'PUT'
     $app.Body.Text = '{"value":"試験"}'
@@ -482,7 +603,9 @@ try {
     Assert-ApiTest ($app.Status.Text.Contains('保存しました') -and (Get-TestSheet $book 'worksheets/sheet4').InnerText.Contains('上限')) '画面の非同期 Excel 出力'
     Invoke-UiButton $app.Reset
     $before = $requests.Count
+    $app.RevocationMode.SelectedValue = 'BestEffort'
     Invoke-UiButton $app.Restore
+    Assert-ApiTest ($app.RevocationMode.SelectedValue -eq 'Default' -and !$app.Saved[0].PSObject.Properties['RevocationMode']) '履歴に失効確認方法を保存せず、読み込み時にも引き継がない'
     Assert-ApiTest ($app.Body.Text.Contains('試験') -and $app.Query.Text.Contains('テスト') -and $app.Auth.SelectedItem -eq 'Bearer' -and !$app.Secret.Password -and $before -eq $requests.Count) '画面で履歴を復元、自動再送なし'
     Invoke-UiButton $app.DnsButton
     Wait-ApiUi $app
@@ -490,7 +613,12 @@ try {
     Invoke-UiButton $app.Reset
     $app.Url.Text = "$endpoint/slow"
     $app.Remember.IsChecked = $false
+    $before = $requests.Count
     Invoke-UiButton $app.Send
+    # ヘッダー読み取り中にテストサーバーを切断せず、応答を待っている間に中止する。
+    $wait = [Diagnostics.Stopwatch]::StartNew()
+    while ($requests.Count -eq $before -and $wait.ElapsedMilliseconds -lt 5000) { Start-Sleep -Milliseconds 10 }
+    Assert-ApiTest ($requests.Count -eq $before + 1) '中止対象のリクエストをサーバーが受信'
     Invoke-UiButton $app.Cancel
     Wait-ApiUi $app
     Assert-ApiTest ($app.Last.Error -eq 'Canceled' -and $app.Send.IsEnabled) '中止とボタン復帰'

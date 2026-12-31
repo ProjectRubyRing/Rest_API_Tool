@@ -19,7 +19,7 @@ BAT も同じオプションで起動します。実行ポリシーの指定は�
 1. HTTP メソッドと、`https://` または `http://` から始まる URL を入力します。メソッドは GET、POST、PUT、PATCH、DELETE、HEAD、OPTIONS に対応します。
 2. 左側のタブでクエリ、ヘッダー、ボディ、認証を設定します。薄い灰色の入力例は送信されません。
 3. 必要なら **DNS 確認** で名前解決だけを実行します。**送信前に DNS 確認** は既定でオンです。オンのまま **送信** すると、その時点で再度確認し、名前解決に失敗した場合は HTTP 送信を中止します。
-4. **送信** を押します。右側で本文、受信ヘッダー、分析、DNS を切り替えられます。重要・注意の指摘があれば分析を先に表示します。画面中央の境界をドラッグすると左右の幅を調整できます。
+4. HTTPS では必要に応じて **HTTPS 失効確認** を選び、**送信** を押します。右側で本文、受信ヘッダー、分析、DNS を切り替えられます。重要・注意の指摘があれば分析を先に表示します。画面中央の境界をドラッグすると左右の幅を調整できます。
 5. **Excel 出力** または **分析を保存** で直近の結果を保存します。DNS 単独の結果や通信失敗も保存できます。次の実行や入力のクリア、履歴の読み込みで前の結果は消えるので、必要な結果は先に保存してください。
 
 ### 入力例
@@ -71,6 +71,22 @@ X-Request-Id: sample-001
 
 診断の参考仕様は [HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110.html)、[HTTP 429](https://www.rfc-editor.org/rfc/rfc6585.html#section-4)、[Retry-After](https://www.rfc-editor.org/rfc/rfc9110.html#section-10.2.3)、[Bearer のエラー](https://www.rfc-editor.org/rfc/rfc6750.html#section-3.1)、[Problem Details](https://www.rfc-editor.org/rfc/rfc9457.html#section-3.1.2)、[JSON](https://www.rfc-editor.org/rfc/rfc8259.html)、[gzip](https://www.rfc-editor.org/rfc/rfc1952.html#section-2.3.1) です。
 
+### HTTPS で接続できないとき
+
+Windows の Schannel 版 curl で [`--ssl-revoke-best-effort`](https://curl.se/docs/manpage.html#--ssl-revoke-best-effort) を付けたときだけ成功する場合、証明書に失効情報の配布先がない、または配布先に接続できない可能性があります。まず、証明書の失効リスト（CRL）や失効状態を問い合わせる OCSP の接続先に、この PC からアクセスできるかを確認してください。プロキシやファイアウォールで制限されている場合は管理者に相談してください。
+
+URL 欄に `https://` から始まる接続先を入力すると、下の **HTTPS 失効確認** を選べます。ツールは .NET Framework の `HttpClient` を使います。curl のインストールは不要です。
+
+| 設定 | 動作 |
+| --- | --- |
+| 既定（.NET） | 従来の設定を引き継ぎます。[.NET Framework の失効確認](https://learn.microsoft.com/en-us/dotnet/api/system.net.servicepointmanager.checkcertificaterevocationlist?view=netframework-4.8.1) は既定でオフのため、curl と結果が異なることがあります。 |
+| 必須 | 失効確認を有効にし、失効状況が分からなければ接続を拒否します。 |
+| ベストエフォート | `--ssl-revoke-best-effort` 相当です。失効確認を有効にし、[証明書チェーンのエラー](https://learn.microsoft.com/en-us/dotnet/api/system.security.cryptography.x509certificates.x509chainstatusflags?view=netframework-4.8.1) が `RevocationStatusUnknown`、`OfflineRevocation` またはその両方だけの場合に続行します。 |
+
+**ベストエフォートでは失効した証明書を見逃すリスクがあります。** 失効が判明した証明書や、期限切れ、ホスト名不一致、信頼されない発行元などは拒否します。確認不能のまま続行した場合は、HTTP が成功しても「分析」とレポートに注意を表示します。Windows の検証が終わる前にタイムアウトした場合は続行できません。設定は履歴に保存せず、入力クリアや履歴読み込みで既定に戻します。HTTP や DNS 単独確認には適用しません。
+
+**「通信の切断 [ConnectionClosed]」が出る場合** は、[応答が完了する前に接続が閉じた](https://learn.microsoft.com/en-us/dotnet/api/system.net.webexceptionstatus?view=netframework-4.8.1) ことを示します。この表示だけでは失効確認が原因かは分かりません。「分析」に「サーバー証明書は受け入れられています」とあれば、接続先やプロキシのログを実行時刻で照合し、curl とプロキシ設定、HTTP メソッド、送信ヘッダーを比較してください。検証結果が得られていない場合は、HTTPS のポート、TLS の設定、表示された Windows エラーコードも確認してください。更新系のリクエストを再送する前には、処理済みかを確認してください。
+
 ## 履歴と再利用
 
 **履歴に保存** を有効にすると、HTTP 呼び出しを試みた直近 30 件を `%LOCALAPPDATA%\RestApiTool\history.dat` に保存します。保存内容が同じリクエストは先頭にまとめます。上部の **実行履歴** から選び **読み込む** を押すと、入力を復元します。自動送信はしません。**履歴を消去** は確認後に全件を削除します。
@@ -104,6 +120,7 @@ Excel はモノトーン、Meiryo UI の `.xlsx` 形式です。**分析を保�
 | `RestApiTool.bat` | Windows PowerShell 5.1 を STA モードで起動します。 |
 | `RestApiTool.xaml`、`RestApiTool.ps1` | WPF 画面を構築します。送信・DNS 確認・保存は別の PowerShell 実行環境で処理し、完了後に画面を更新します。 |
 | `lib/Api.ps1` | 入力検証、リクエストの組み立て、名前解決、HTTP 送受信、展開、文字コードの判定を行い、分析結果をまとめます。 |
+| `lib/TlsPolicy.cs` | HTTPS の初回送信時に PowerShell の `Add-Type` で読み込み、送信ごとにサーバー証明書を検証します。 |
 | `lib/Analysis.ps1`、`lib/ErrorText.ps1` | DNS・通信結果、HTTP ステータス、ヘッダー、本文を調べ、確認した事実と次に確認することを日本語で示します。 |
 | `lib/Storage.ps1` | 履歴の復号・形式確認・重複排除・暗号化を行います。履歴やレポートは保存先と同じフォルダーで一時ファイルを完成させてから置き換えます。 |
 | `lib/Report.ps1`、`lib/ReportTemplate.xlsx` | 画面とテキストの分析文を整え、Excel ではひな型の 4 シートに結果を書き込みます。 |
@@ -124,4 +141,4 @@ powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File .\lib\restore_Repo
 powershell.exe -NoProfile -STA -ExecutionPolicy RemoteSigned -File .\tests\Test-RestApiTool.ps1
 ```
 
-一時的なループバック HTTP サーバーと専用の一時履歴で、入力検証、DNS、送受信、文字コード、圧縮、分析、Excel、履歴、画面操作を確認します。外部 API や通常の履歴は使用しません。
+一時的なループバック HTTP サーバーと専用の一時履歴で、入力検証、DNS、送受信、文字コード、圧縮、分析、Excel、履歴、画面操作を確認します。HTTPS の検証は、証明書のエラーの組み合わせと、メモリ上に生成した自己署名証明書で行います。証明書ストアは変更しません。外部 API や通常の履歴は使用しません。

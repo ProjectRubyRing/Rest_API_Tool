@@ -215,6 +215,37 @@ function Test-ApiStackTrace {
     return $Body -cmatch '(?:^|[\r\n]|\\n)(?:[ \t]|\\t)*at [\w.$/<>@-]+\([^()\r\n]{0,200}:\d+\)'
 }
 
+function Get-ApiCertificateFinding {
+    param($Tls)
+    if ($Tls.RevocationUnknownOnly) {
+        $check = '証明書の失効情報の配布先（CRL・OCSP）と、プロキシやファイアウォールを経由して接続できるかを確認してください。'
+        if ($Tls.Accepted) {
+            Write-ApiFinding -Level '注意' -Fact "証明書の失効状況を確認できませんでしたが、ベストエフォートで続行しました（$($Tls.ChainStatus)）。" -Cause '失効情報を取得できず、失効した証明書を見逃す可能性があります。' -Next $check
+        } else {
+            Write-ApiFinding -Level '重要' -Fact "証明書の失効状況を確認できず、接続を拒否しました（$($Tls.ChainStatus)）。" -Cause '証明書に失効情報の配布先がないか、配布先に接続できない可能性があります。' -Next ($check + '失効を見逃すリスクを許容できる場合に限り、「HTTPS 失効確認」で「ベストエフォート」を選べます。')
+        }
+    } elseif (!$Tls.Accepted) {
+        $cause = '証明書の検証に失敗しました。'
+        $next = '接続先の証明書と中間証明書、PC の信頼済み発行元を確認してください。'
+        if ($Tls.ChainStatus -band [Security.Cryptography.X509Certificates.X509ChainStatusFlags]::Revoked) {
+            $cause = '証明書チェーンに失効済みの証明書があります。'
+            $next = '接続を中止し、サーバー管理者に証明書の更新を依頼してください。'
+        } elseif ($Tls.Errors -band [Net.Security.SslPolicyErrors]::RemoteCertificateNotAvailable) {
+            $cause = 'サーバー証明書を取得できませんでした。'
+            $next = '接続先の HTTPS ポートとサーバーの証明書の設定を確認してください。'
+        } elseif ($Tls.Errors -band [Net.Security.SslPolicyErrors]::RemoteCertificateNameMismatch) {
+            $cause = 'URL のホスト名が証明書の対象と一致しません。'
+            $next = 'URL とサーバーが提示する証明書の対象ホスト名を確認してください。'
+        } elseif ($Tls.ChainStatus -band [Security.Cryptography.X509Certificates.X509ChainStatusFlags]::NotTimeValid) {
+            $cause = '証明書の有効期間外です。'
+            $next = '証明書の有効期間と PC の時刻を確認してください。'
+        }
+        $codes = [string]$Tls.Errors
+        if ($Tls.ChainStatus) { $codes += " / $($Tls.ChainStatus)" }
+        Write-ApiFinding -Level '重要' -Fact "サーバー証明書を拒否しました（$codes）。" -Cause $cause -Next $next
+    }
+}
+
 function Get-ApiAnalysis {
     param($Result)
     $dns = $Result.Dns
@@ -236,24 +267,38 @@ function Get-ApiAnalysis {
     if ($dns.Ms -ge 1000) {
         Write-ApiFinding -Level '注意' -Fact "名前解決に $($dns.Ms.ToString('N0')) ms かかりました。" -Cause '所要時間が 1 秒以上です。DNS サーバーの応答やネットワークが遅い可能性があります。' -Next 'DNS 確認を何回か実行し、毎回遅いか確かめてください。続く場合は、利用中の DNS サーバーを確認してください。'
     }
+    if ($Result.Tls) {
+        Get-ApiCertificateFinding $Result.Tls
+        if (!$Result.Tls.Accepted -and $Result.Error -notin 'Canceled','Timeout') { return }
+    }
     if ($Result.Error -and $Result.Error -ne 'Canceled') {
         $next = 'リクエストがサーバーに届き、処理されている可能性があります。更新系の操作は、再送の前に、実行日時を手がかりに反映状況を確認してください。'
         $unreached = '接続が確立する前の失敗なので、リクエストは処理されていないと考えられます。原因を取り除いてから送信し直してください。'
         $detail = switch -Regex ($Result.Error) {
             '^Timeout$' { "制限時間の $($Result.Timeout) 秒以内に完了しませんでした。サーバーの処理時間、応答のサイズ、回線の状態を確認してください。"; break }
+            { $Result.WindowsError -eq '0x8009030E' } { 'Windows のセキュリティパッケージで資格情報を利用できません（SEC_E_NO_CREDENTIALS）。実行アカウントやクライアント証明書の要否を確認してください。'; break }
+            { $Result.WindowsError -in '0x80092012','0x80092013','0x800B010E' } { 'Windows が証明書の失効状況を確認できませんでした。失効情報の配布先（CRL・OCSP）への接続を確認してください。'; break }
             'TimedOut' { '接続先から応答がありません。URL のホスト名とポート、ファイアウォール、ネットワークの経路を確認してください。'; break }
             'TLS|TrustFailure|SecureChannel' { '安全な接続（TLS）を確立できませんでした。証明書の有効期限・ホスト名・発行元、対応する TLS のバージョン、この PC の時刻を確認してください。'; $next = $unreached; break }
             'NameResolution|HostNotFound|NoData|TryAgain' { '接続先またはプロキシのホスト名を解決できませんでした。'; $next = $unreached; break }
             'Refused|ConnectFailure|Unreachable' { '接続先に接続できませんでした。ポート番号、サービスの起動状態、プロキシやネットワークの経路を確認してください。'; $next = $unreached; break }
             default {
-                '応答を受け取り終える前に、通信が切れました。接続先とプロキシのログを確認してください。'
-                if (!$Result.Code -and $Result.Uri.Scheme -eq 'https') { 'URL のポートが HTTPS に対応していない場合にも起こります。' }
+                if (!$Result.Code -and $Result.Uri.Scheme -eq 'https') {
+                    'HTTP 応答ヘッダーの受信が完了する前に接続が切れました。'
+                    if ($Result.Tls.Accepted) { 'サーバー証明書は受け入れられています。' }
+                    else { '証明書の検証結果は得られておらず、失効確認が原因かは分かりません。HTTPS のポートと TLS の設定を確認してください。' }
+                    '接続先とプロキシのログを確認し、curl で成功する場合はプロキシ設定や User-Agent などの送信ヘッダーを比較してください。'
+                } else {
+                    '応答を受け取り終える前に、通信が切れました。接続先とプロキシのログを確認してください。'
+                }
                 if (!$Result.Code -and $Result.Method -in 'GET','HEAD') {
                     $next = 'リクエストがサーバーに届いている可能性があります。GET と HEAD では、応答がないまま接続が切れると .NET が 1 回だけ送り直すため、サーバーのログに同じリクエストが 2 件残る場合があります。'
                 }
             }
         }
-        Write-ApiFinding -Level '重要' -Fact "通信が完了しませんでした（$(Format-ApiError $Result.Error)）。" -Cause (-join $detail) -Next $next
+        $failure = Format-ApiError $Result.Error
+        if ($Result.WindowsError) { $failure += " / Windows $($Result.WindowsError)" }
+        Write-ApiFinding -Level '重要' -Fact "通信が完了しませんでした（$failure）。" -Cause (-join $detail) -Next $next
     }
     if (!$Result.Sent) { return }
     if ($Result.Uri.Scheme -eq 'http' -and !$Result.Uri.IsLoopback) {

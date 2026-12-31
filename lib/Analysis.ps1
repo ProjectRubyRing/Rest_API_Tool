@@ -263,10 +263,10 @@ function Get-ApiAnalysis {
     }
     # HEAD では本文がないため比較しない。圧縮された本文は、展開する前のバイト数で比べる。
     $declared = 0L
-    if (!$Result.Truncated -and !$Result.Error -and $Result.Method -ne 'HEAD' -and $Result.Code -notin 204,205,304 -and
+    if (!$Result.Truncated -and $Result.Method -ne 'HEAD' -and $Result.Code -notin 204,205,304 -and
         !$headers['Transfer-Encoding'] -and
         [long]::TryParse($headers['Content-Length'], [ref]$declared) -and $Result.ReceivedBytes -ne $declared) {
-        Write-ApiFinding -Level '重要' -Fact "Content-Length は $($declared.ToString('N0')) バイトですが、受信した本文は $($Result.ReceivedBytes.ToString('N0')) バイトでした。" -Cause '転送が途中で切れたか、サーバーが誤った長さを設定している可能性があります。' -Next 'サーバーと中継側の転送ログを確認してください。本文が欠けているおそれがあるため、JSON の解析は省略しました。'
+        Write-ApiFinding -Level '重要' -Fact "Content-Length は $($declared.ToString('N0')) バイトですが、受信した本文は $($Result.ReceivedBytes.ToString('N0')) バイトでした。" -Cause '転送が途中で切れたか、サーバーが誤った長さを設定している可能性があります。本文が欠けているおそれがあるため、JSON の解析は省略しました。' -Next 'もう一度取得しても同じか確かめ、サーバーと中継側の転送ログを確認してください。'
         return
     }
     if ($Result.Truncated) {

@@ -129,7 +129,7 @@ function Add-ReportRow {
         if ($text.Contains('_')) { $text = $text -replace '_(?=x[0-9a-f]{4}_)', '_x005F_' }
         $text = $text -replace '[\x00-\x08\x0b\x0c\x0e-\x1f\ufffe\uffff]', '�'
         $cells += $cell + ' t="inlineStr"><x:is><x:t xml:space="preserve">' +
-            [Security.SecurityElement]::Escape($text).Replace("`r", '&#xD;') + '</x:t></x:is></x:c>'
+            $text.Replace('&', '&amp;').Replace('<', '&lt;').Replace('>', '&gt;').Replace("`r", '&#xD;') + '</x:t></x:is></x:c>'
 
         # 日本語などは半角 2 文字分の幅とみなし、折り返しと改行の数から行の高さを決める。
         $units = $text.Length + ([Text.Encoding]::UTF8.GetByteCount($text) - $text.Length) / 2

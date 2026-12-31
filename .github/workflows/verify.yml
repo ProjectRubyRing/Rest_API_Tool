@@ -1,0 +1,14 @@
+name: verify
+on: { push: { branches: ['verify/rest-api-review'] } }
+permissions: { contents: read }
+jobs:
+  exp:
+    strategy: { fail-fast: false, matrix: { part: [base, exp1, exp2] } }
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: run
+        shell: cmd
+        run: |
+          if "${{ matrix.part }}"=="base" (powershell.exe -NoProfile -STA -ExecutionPolicy RemoteSigned -File .\tests\Test-RestApiTool.ps1) else (powershell.exe -NoProfile -STA -ExecutionPolicy RemoteSigned -File .\_exp\${{ matrix.part }}.ps1)

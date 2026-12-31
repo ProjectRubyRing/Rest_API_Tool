@@ -57,7 +57,7 @@ function Get-ReportSummary {
     foreach ($ip in $dns.Addresses) {
         $family = 'IPv4'
         if ($ip.Contains(':')) { $family = 'IPv6' }
-        ,@("$family アドレス", $ip, 'プロキシなどの影響で、実際の接続先とは異なる場合があります。')
+        ,@("$family アドレス", $ip, '実際の接続先とは異なる場合があります（プロキシの利用時など）。')
     }
 }
 
@@ -65,8 +65,8 @@ function Format-ApiAnalysis {
     param($Result)
     $lines = foreach ($item in $Result.Findings) {
         "【$($item.Level)】$($item.Fact)"
-        "　原因・影響: $($item.Cause)"
-        "　次の確認: $($item.Next)"
+        "原因・影響: $($item.Cause)"
+        "次の確認: $($item.Next)"
         ''
     }
     $lines -join "`r`n"

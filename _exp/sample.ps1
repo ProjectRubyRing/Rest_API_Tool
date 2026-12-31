@@ -4,7 +4,7 @@ $Root=(Resolve-Path $Root).Path
 [Console]::OutputEncoding = [Text.Encoding]::UTF8
 . "$Root\RestApiTool.ps1"
 . "$Root\lib\Api.ps1"
-$listener = [Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback, 0); $listener.Start(); $ep='http://localhost:'+$listener.LocalEndpoint.Port
+$listener = [Net.Sockets.TcpListener]::Create(0); $listener.Start(); $ep='http://localhost:'+$listener.LocalEndpoint.Port
 $requests=[Collections.Concurrent.ConcurrentQueue[object]]::new(); $server=[PowerShell]::Create(); $null=$server.AddCommand((Join-Path (Split-Path $PSScriptRoot -Parent) 'tests\Loopback.ps1')).AddArgument($listener).AddArgument($requests); $null=$server.BeginInvoke()
 function Req($route, $method='GET') { [pscustomobject]@{ Url="$ep/$route"; Query=''; Method=$method; Timeout='30'; CheckDns=$true; Headers=''; ContentType='application/json'; Body=''; Auth='なし'; User=''; Secret='' } }
 function Dump($f,$name){ "BEGIN $name"; $b=[Convert]::ToBase64String([IO.File]::ReadAllBytes($f)); for($i=0;$i -lt $b.Length;$i+=4000){ $b.Substring($i,[Math]::Min(4000,$b.Length-$i)) }; "END $name" }

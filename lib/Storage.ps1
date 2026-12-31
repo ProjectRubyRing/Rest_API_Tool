@@ -29,6 +29,27 @@ function Read-ApiHistory {
     $record.Requests
 }
 
+function Test-ApiSameRequest {
+    param($Left, $Right)
+    foreach ($name in 'Method','Url','Query','Headers','ContentType','Body','Auth','Timeout','CheckDns') {
+        if (![string]::Equals([string]$Left.$name, [string]$Right.$name, [StringComparison]::Ordinal)) { return $false }
+    }
+    return $true
+}
+
+function Open-ApiHistoryLock {
+    param([string]$Path)
+    # 別の画面が保存している間だけ待つ。使用中のまま変わらなければ、呼び出し元で知らせる。
+    $wait = [Diagnostics.Stopwatch]::StartNew()
+    while ($true) {
+        try { return [IO.File]::Open($Path, 'OpenOrCreate', 'ReadWrite', 'None') }
+        catch [IO.IOException] {
+            if ($wait.ElapsedMilliseconds -ge 1000) { throw }
+            Start-Sleep -Milliseconds 50
+        }
+    }
+}
+
 function Update-ApiHistory {
     [CmdletBinding(SupportsShouldProcess)]
     param([Parameter(Mandatory)][string]$Path, $Request, [switch]$Clear)
@@ -36,7 +57,7 @@ function Update-ApiHistory {
     if ($Clear) { $action = '履歴を消去' }
     if (!$PSCmdlet.ShouldProcess($Path, $action)) { return }
     $null = [IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($Path))
-    $lock = [IO.File]::Open($Path + '.lock', 'OpenOrCreate', 'ReadWrite', 'None')
+    $lock = Open-ApiHistoryLock ($Path + '.lock')
     try {
         if ($Clear) {
             [IO.File]::Delete($Path)
@@ -44,7 +65,7 @@ function Update-ApiHistory {
         }
         $previous = @(Read-ApiHistory $Path)
         $lines = $Request.Headers -split '\r\n?|\n' | Where-Object {
-            $_ -notmatch '(?i)^[^:]*(authorization|cookie|token|key|secret|password|signature)[^:]*:'
+            $_ -notmatch '(?i)^[^:]*(authoriz|auth(?!or)|cookie|token|key|secret|pass(?:w|phrase|code)|pwd|signature|credential|session|jwt)[^:]*:'
         }
         $item = [pscustomobject][ordered]@{
             Method = $Request.Method; Url = $Request.Url; Query = $Request.Query
@@ -53,10 +74,9 @@ function Update-ApiHistory {
             CheckDns = $Request.CheckDns
         }
         $saved = @($item)
-        $key = ConvertTo-Json $item -Compress
         foreach ($entry in $previous) {
             if ($saved.Count -ge 30) { break }
-            if ((ConvertTo-Json $entry -Compress) -cne $key) { $saved += $entry }
+            if (!(Test-ApiSameRequest $entry $item)) { $saved += $entry }
         }
         $json = ConvertTo-Json -InputObject @{ Version = 1; Requests = $saved } -Depth 4 -Compress
         $encrypted = [Security.Cryptography.ProtectedData]::Protect(

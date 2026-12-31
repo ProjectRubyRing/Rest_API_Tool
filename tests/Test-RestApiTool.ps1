@@ -3,6 +3,7 @@ $ErrorActionPreference = 'Stop'
 $base = Split-Path $PSScriptRoot -Parent
 . (Join-Path $base 'RestApiTool.ps1')
 . (Join-Path $base 'lib\Api.ps1')
+Add-Type -AssemblyName System.IO.Compression, System.IO.Compression.FileSystem
 
 $count = 0
 function Assert-ApiTest {
@@ -10,6 +11,17 @@ function Assert-ApiTest {
     if (!$Condition) { throw "失敗　$Description" }
     $script:count++
     Write-Output "OK  $Description"
+}
+
+function Assert-ApiCase {
+    param([string]$Description, [scriptblock]$Run)
+    $passed = & $Run
+    Assert-ApiTest ([bool]$passed) $Description
+}
+
+function Get-InputMessage {
+    param([scriptblock]$Run)
+    try { $null = & $Run; '' } catch [IO.InvalidDataException] { $_.Exception.GetBaseException().Message }
 }
 
 function Assert-InvalidInput {
@@ -138,7 +150,7 @@ try {
     $diagnostics = @(Get-JsonDiagnostic -Body '{"status":401,"error":"invalid_token"}' -Code 200 -ProblemDetails)
     Assert-ApiTest ($diagnostics[0].Fact.Contains('401') -and $diagnostics[1].Fact.Contains('invalid_token')) 'Problem Details と HTTP の不一致、認証エラーの識別'
     $message = Get-JsonDiagnostic '{"detail":"upstream timed out (private text)"}' 502
-    Assert-ApiTest ($message.Fact.Contains('時間切れ') -and !$message.Fact.Contains('private text')) '本文中の時間切れを原文の転載なしで分析'
+    Assert-ApiTest ($message.Fact.Contains('タイムアウト') -and !$message.Fact.Contains('private text')) '本文中の時間切れを原文の転載なしで分析'
 
     Export-ApiReport $result $book -IncludeBody
     Export-ApiReport $result $report
@@ -205,6 +217,7 @@ try {
     Assert-ApiTest ($result.Encoding -eq 'Base64' -and $result.Body -ceq 'AAEC/w==') 'バイナリ応答'
     $result = Invoke-ApiCheck (Get-TestRequest gzip)
     Assert-ApiTest ($result.Body.Contains('日本語の応答') -and $result.Findings.Count -eq 1) 'gzip 展開とサイズ誤検出の防止'
+    Assert-ApiCase '圧縮方式と受信サイズの記録' { $result.ResponseHeaders['Content-Encoding'] -eq 'gzip' -and $result.ReceivedBytes -eq [int]$result.ResponseHeaders['Content-Length'] -and $result.ReceivedBytes -ne $result.Bytes }
     $result = Invoke-ApiCheck (Get-TestRequest incomplete)
     Assert-ApiTest (($result.Findings.Fact -join ' ').Contains('Content-Length')) '宣言したサイズより短い応答を検出'
     $result = Invoke-ApiCheck (Get-TestRequest big)
@@ -215,6 +228,110 @@ try {
     $request.Timeout = '1'
     $result = Invoke-ApiCheck $request
     Assert-ApiTest ($result.Error -eq 'Timeout' -and $result.Code -eq 200) 'ヘッダー受信後の本文タイムアウト'
+
+    # 送信内容が入力どおりであること
+    Assert-ApiCase '入力した Accept-Encoding を書き換えない' {
+        $request = Get-TestRequest ok
+        $request.Headers = 'Accept-Encoding: identity'
+        $null = Invoke-ApiCheck $request
+        $requests.ToArray()[-1].Headers.Contains("Accept-Encoding: identity`r`n")
+    }
+    Assert-ApiCase '独自形式の Authorization を入力どおりに送る' {
+        $request = Get-TestRequest ok
+        $request.Headers = 'Authorization: AWS4-HMAC-SHA256 Credential=sample/scope, SignedHeaders=host;x-amz-date, Signature=sample'
+        $null = Invoke-ApiCheck $request
+        $requests.ToArray()[-1].Headers.Contains($request.Headers)
+    }
+    Assert-ApiCase 'POST で Expect を送らず、待ち時間を作らない' {
+        $request = Get-TestRequest ok
+        $request.Method = 'POST'
+        $request.Body = '{}'
+        $null = Invoke-ApiCheck $request
+        $requests.ToArray()[-1].Headers -notmatch 'Expect:'
+    }
+    Assert-ApiCase '日本語のホスト名を Punycode で送る' {
+        $request = Get-TestRequest ok
+        $request.Url = 'https://日本語.example/a%2Fb?q=%E6%9D%B1'
+        $message = ConvertTo-ApiMessage $request (Get-ApiUri $request.Url)
+        try { $message.RequestUri.AbsoluteUri -ceq 'https://xn--wgv71a119e.example/a%2Fb?q=%E6%9D%B1' } finally { $message.Dispose() }
+    }
+    Assert-ApiCase '文字化けするヘッダー値と行の追加を拒否' {
+        $request = Get-TestRequest ok
+        $before = $requests.Count
+        $messages = foreach ($value in '東京', ('a' + [char]0x010d + [char]0x010a + 'X-Added: 1')) {
+            $request.Headers = "X-Name: $value"
+            Get-InputMessage { Invoke-ApiCheck $request }
+        }
+        @($messages -match '1 行目').Count -eq 2 -and $requests.Count -eq $before
+    }
+    Assert-ApiCase '文字コードで表せないボディと長すぎるクエリの説明' {
+        $request = Get-TestRequest ok
+        $request.Method = 'POST'
+        $request.ContentType = 'text/plain; charset=Windows-31J'
+        $request.Body = '絵文字 📝'
+        $first = Get-InputMessage { Invoke-ApiCheck $request }
+        $second = Get-InputMessage { Get-ApiUri $request.Url ('a=' + 'x' * 70000) }
+        $third = Get-InputMessage { Get-ApiUri $request.Url ((1..3000 | ForEach-Object { "key$_=" + 'v' * 30 }) -join "`n") }
+        $first.Contains('shift_jis') -and $second.Contains('1 行目') -and $third.Contains('長すぎ')
+    }
+    foreach ($method in 'POST','DELETE') {
+        Assert-ApiCase "$method は応答なしで切断されても再送しない" {
+            $request = Get-TestRequest drop
+            $request.Method = $method
+            $before = $requests.Count
+            $result = Invoke-ApiCheck $request
+            $result.Sent -and $result.Error -and $requests.Count -eq $before + 1
+        }
+    }
+
+    # 応答を正しく読めること
+    Assert-ApiCase '展開できない gzip でもステータスと本文を残す' {
+        $result = Invoke-ApiCheck (Get-TestRequest bad-gzip)
+        $result.Code -eq 500 -and $result.Body.Contains('圧縮なし') -and ($result.Findings.Fact -join ' ').Contains('展開できません')
+    }
+    Assert-ApiCase 'zlib 形式の deflate を展開' {
+        $result = Invoke-ApiCheck (Get-TestRequest deflate)
+        $result.Body.Contains('日本語の応答') -and $result.Findings.Count -eq 1
+    }
+    foreach ($pair in @('windows-31j','髙橋①'), @('utf8','日本語'), @('utf16','東京'), @('xml','東京'), @('html-meta','受付停止')) {
+        Assert-ApiCase "文字コードの判定 $($pair[0])" {
+            $result = Invoke-ApiCheck (Get-TestRequest $pair[0])
+            $result.Body.Contains($pair[1]) -and !$result.CharsetWarning -and ($result.Findings.Fact -join ' ') -notmatch '文字コード'
+        }
+    }
+    Assert-ApiCase '上限で切れた日本語を文字化けと判定しない' {
+        $result = Invoke-ApiCheck (Get-TestRequest big-ja)
+        $result.Truncated -and !$result.CharsetWarning -and $result.Body.EndsWith('あ')
+    }
+    Assert-ApiCase 'Excel などのバイナリを文字列として扱わない' { (Invoke-ApiCheck (Get-TestRequest excel)).Encoding -eq 'Base64' }
+
+    # 分析
+    Assert-ApiCase 'ログ形式のテキストを JSON の誤りとしない' { (Invoke-ApiCheck (Get-TestRequest log)).Findings.Count -eq 1 }
+    Assert-ApiCase 'JSON に入った Java のスタックトレースを検出' { ((Invoke-ApiCheck (Get-TestRequest trace)).Findings.Fact -join ' ').Contains('スタックトレース') }
+    Assert-ApiCase '件数の多い配列でも要素の失敗を検出' { ((Invoke-ApiCheck (Get-TestRequest many)).Findings.Fact -join ' ').Contains('$.results[2].success が false') }
+    Assert-ApiCase '成功を示すエラーコードと仕様外の JSON の区別' {
+        !(Get-JsonDiagnostic '{"errorCode":"0000","error":""}' 200) -and (Get-JsonDiagnostic "{'a':1}" 200).Fact.Contains('解析できません')
+    }
+    Assert-ApiCase '空行の多い本文でも分析が止まらない' {
+        $watch = [Diagnostics.Stopwatch]::StartNew()
+        $null = Invoke-ApiCheck (Get-TestRequest blank-lines)
+        $watch.Elapsed.TotalSeconds -lt 5
+    }
+    $result = Invoke-ApiCheck (Get-TestRequest blank-id)
+    Assert-ApiCase 'UTF-8 の受信ヘッダーを読める形で示す' { $result.ResponseHeaders['X-Message'] -ceq '受付完了' }
+    Assert-ApiCase '値のない許可ヘッダーもレポートに残す' {
+        Export-ApiReport $result $book
+        (Get-TestSheet $book 'worksheets/sheet3').InnerText.Contains('X-Request-Id（値なし）')
+    }
+
+    # 履歴
+    Assert-ApiCase '認証に使う独自ヘッダーを履歴から除く' {
+        $request = Get-TestRequest ok
+        $request.Headers = "X-Auth: a`nX-Session-Id: b`nX-Credential: c`nX-Author: taro`nAuthorization: d"
+        $saved = @(Update-ApiHistory $history $request)
+        $saved[0].Headers -ceq 'X-Author: taro'
+    }
+    Update-ApiHistory $history -Clear
 
     $window = Get-ApiWindow $history
     $window.WindowStartupLocation = 'Manual'
@@ -252,6 +369,27 @@ try {
     Invoke-UiButton $app.Cancel
     Wait-ApiUi $app
     Assert-ApiTest ($app.Last.Error -eq 'Canceled' -and $app.Send.IsEnabled) '中止とボタン復帰'
+    Assert-ApiCase '履歴を読めなくても、送信結果を失わず警告する' {
+        [IO.File]::WriteAllText($history, 'invalid')
+        $app.Remember.IsChecked = $true
+        $app.Url.Text = "$endpoint/ok"
+        Invoke-UiButton $app.Send
+        Wait-ApiUi $app
+        $app.Last.Code -eq 200 -and $app.Status.Text.Contains('履歴を読み取れない') -and [IO.File]::ReadAllText($history) -ceq 'invalid'
+    }
+    Assert-ApiCase '大きな本文では表示前からスクロールバーを出す' {
+        $app.Remember.IsChecked = $false
+        $app.Url.Text = "$endpoint/exact"
+        Invoke-UiButton $app.Send
+        Wait-ApiUi $app
+        $app.Response.Text.Length -eq 2MB -and $app.Response.VerticalScrollBarVisibility -eq 'Visible'
+    }
+    Assert-ApiCase '終了操作中に保存が失敗したら画面を残す' {
+        Invoke-ApiWork -Ui $app -Action Export -Path (Join-Path $work 'missing\report.xlsx')
+        $window.Close()
+        Wait-ApiUi $app
+        $window.IsVisible -and $app.Status.Text.Contains('保存できませんでした')
+    }
     Write-Output "合計 $count 件が成功しました。"
 } finally {
     if ($window) { $window.Close() }
